@@ -1,0 +1,26 @@
+{
+  "name": "nexus-rag",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plug-and-play, provider-agnostic conversational RAG workbench with hybrid retrieval, guardrails, observability, and built-in evals.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"npm run dev -w @nexus-rag/api\" \"npm run dev -w @nexus-rag/web\"",
+    "dev:api": "npm run dev -w @nexus-rag/api",
+    "dev:web": "npm run dev -w @nexus-rag/web",
+    "build": "npm run build -w @nexus-rag/shared && npm run build -w @nexus-rag/api && npm run build -w @nexus-rag/web",
+    "typecheck": "npm run typecheck -w @nexus-rag/shared && npm run typecheck -w @nexus-rag/api && npm run typecheck -w @nexus-rag/web",
+    "test": "npm run test -w @nexus-rag/shared && npm run test -w @nexus-rag/api",
+    "start": "npm run start -w @nexus-rag/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
