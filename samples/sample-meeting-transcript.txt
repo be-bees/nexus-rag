@@ -1,0 +1,6 @@
+[00:00] Priya (Product Lead): Thanks everyone for joining the sprint sync on the clinical RAG workbench.
+[00:18] Agathiyan (FDE): Quick update — the plug-and-play provider registry is live. Groq handles sub-second LLM synthesis, and Gemini text-embedding-004 handles dense vectors with a local sparse fallback.
+[00:42] Dr. Rao (Clinical Advisor): Great. One strict requirement from compliance: if a protocol document does not contain an answer, the assistant must abstain instead of guessing.
+[01:05] Agathiyan (FDE): Agreed. Decision confirmed: strict grounding and prompt-injection guardrails are enabled by default.
+[01:22] Priya (Product Lead): What about cloud persistence on the free deployment tier?
+[01:35] Agathiyan (FDE): Action item for me — wire Pinecone serverless with pre-flight dimension validation by 5 PM today so restarts never lose indexed vectors.

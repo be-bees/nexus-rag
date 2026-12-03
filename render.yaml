@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: nexus-rag
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_STATIC
+        value: "true"
+      - key: PORT
+        value: "4000"
+      - key: DEFAULT_LLM_PROVIDER
+        value: groq
+      - key: DEFAULT_LLM_MODEL
+        value: llama-3.3-70b-versatile
+      - key: DEFAULT_EMBEDDING_PROVIDER
+        value: gemini
+      - key: DEFAULT_EMBEDDING_MODEL
+        value: text-embedding-004
+      - key: DEFAULT_VECTOR_STORE
+        value: local
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: PINECONE_API_KEY
+        sync: false
+      - key: PINECONE_INDEX_NAME
+        value: nexus-rag

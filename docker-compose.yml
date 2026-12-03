@@ -1,0 +1,20 @@
+services:
+  nexus-rag:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "4000:4000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      SERVE_STATIC: "true"
+      DATA_DIR: /app/data
+    volumes:
+      - nexus_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  nexus_data:
