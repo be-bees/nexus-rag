@@ -1,0 +1,469 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import cors from '@fastify/cors';
+import multipart from '@fastify/multipart';
+import fastifyStatic from '@fastify/static';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import {
+  CHUNKING_STRATEGY_CATALOG,
+  DomainProfileSchema,
+  EMBEDDING_PROVIDER_CATALOG,
+  EvalRunRequestSchema,
+  LLM_PROVIDER_CATALOG,
+  QueryRequestSchema,
+  RETRIEVAL_MODE_CATALOG,
+  RuntimePipelineConfigSchema,
+  VECTOR_STORE_CATALOG,
+  type RuntimePipelineConfig,
+} from '@nexus-rag/shared';
+import { EvalService } from '../../application/eval.service.js';
+import { IngestService } from '../../application/ingest.service.js';
+import { QueryService } from '../../application/query.service.js';
+import { buildDefaultPipelineConfig, resolveEffectiveConfig, type AppEnv } from '../../config/env.js';
+import type { CachePort } from '../../domain/ports/cache.port.js';
+import type { MetadataStorePort } from '../../domain/ports/metadata-store.port.js';
+import { InMemoryLRUCache } from '../../infrastructure/cache/in-memory-cache.js';
+import { ChunkerRegistry } from '../../infrastructure/chunkers/chunker-registry.js';
+import { EmbeddingProviderRegistry } from '../../infrastructure/embeddings/embedding-registry.js';
+import { LLMProviderRegistry } from '../../infrastructure/llm/llm-registry.js';
+import { JsonMetadataStore } from '../../infrastructure/metadata/json-metadata-store.js';
+import { ParserRegistry } from '../../infrastructure/parsers/parser-registry.js';
+import { VectorStoreRegistry } from '../../infrastructure/vectorstores/vector-store-registry.js';
+
+export interface AppServices {
+  env: AppEnv;
+  cache: CachePort;
+  metadata: MetadataStorePort;
+  llms: LLMProviderRegistry;
+  embeddings: EmbeddingProviderRegistry;
+  vectorStores: VectorStoreRegistry;
+  parsers: ParserRegistry;
+  chunkers: ChunkerRegistry;
+  ingestService: IngestService;
+  queryService: QueryService;
+  evalService: EvalService;
+}
+
+export function createDefaultServices(env: AppEnv): AppServices {
+  const dataDir = path.resolve(env.DATA_DIR);
+  const cache = new InMemoryLRUCache(env.CACHE_MAX_ENTRIES);
+  const metadata = new JsonMetadataStore(dataDir);
+  const llms = new LLMProviderRegistry();
+  const embeddings = new EmbeddingProviderRegistry();
+  const vectorStores = new VectorStoreRegistry(dataDir);
+  const parsers = new ParserRegistry();
+  const chunkers = new ChunkerRegistry();
+
+  const ingestService = new IngestService(
+    parsers,
+    chunkers,
+    embeddings,
+    vectorStores,
+    metadata,
+    cache
+  );
+  const queryService = new QueryService(llms, embeddings, vectorStores, metadata, cache);
+  const evalService = new EvalService(queryService);
+
+  return {
+    env,
+    cache,
+    metadata,
+    llms,
+    embeddings,
+    vectorStores,
+    parsers,
+    chunkers,
+    ingestService,
+    queryService,
+    evalService,
+  };
+}
+
+export async function buildApp(services: AppServices): Promise<FastifyInstance> {
+  const { env } = services;
+  const app = Fastify({
+    logger:
+      env.NODE_ENV === 'test'
+        ? false
+        : {
+            level: env.LOG_LEVEL,
+            redact: [
+              'req.headers.authorization',
+              'req.body.config.llm.apiKey',
+              'req.body.config.embedding.apiKey',
+              'req.body.config.vectorStore.pineconeApiKey',
+            ],
+          },
+  });
+
+  const allowedOrigins = env.CORS_ORIGINS.split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  await app.register(cors, {
+    origin: allowedOrigins.includes('*') ? true : allowedOrigins,
+    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+  });
+
+  await app.register(multipart, {
+    limits: { fileSize: 15 * 1024 * 1024 },
+  });
+
+  await app.register(swagger, {
+    openapi: {
+      info: {
+        title: 'Nexus RAG API',
+        description:
+          'Plug-and-play, provider-agnostic conversational RAG workbench with hybrid retrieval, guardrails, observability, and built-in evals.',
+        version: '1.0.0',
+      },
+    },
+  });
+
+  await app.register(swaggerUi, {
+    routePrefix: '/docs',
+  });
+
+  app.get('/api/health', async () => ({
+    status: 'ok',
+    uptimeSeconds: Math.round(process.uptime()),
+    cache: services.cache.stats(),
+    timestamp: new Date().toISOString(),
+  }));
+
+  app.get('/api/catalog', async () => ({
+    llmProviders: LLM_PROVIDER_CATALOG,
+    embeddingProviders: EMBEDDING_PROVIDER_CATALOG,
+    vectorStores: VECTOR_STORE_CATALOG,
+    chunkingStrategies: CHUNKING_STRATEGY_CATALOG,
+    retrievalModes: RETRIEVAL_MODE_CATALOG,
+    defaultConfig: buildDefaultPipelineConfig(env),
+    serverKeyAvailability: {
+      groq: Boolean(env.GROQ_API_KEY?.trim()),
+      gemini: Boolean(env.GEMINI_API_KEY?.trim()),
+      openai: Boolean(env.OPENAI_API_KEY?.trim()),
+      anthropic: Boolean(env.ANTHROPIC_API_KEY?.trim()),
+      pinecone: Boolean(env.PINECONE_API_KEY?.trim()),
+    },
+  }));
+
+  // --- Domain Profiles ---
+  app.get('/api/profiles', async () => ({
+    profiles: await services.metadata.listProfiles(),
+  }));
+
+  app.post('/api/profiles', async (req, reply) => {
+    const parsed = DomainProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid profile payload', issues: parsed.error.issues });
+    }
+    const profile = { ...parsed.data, isBuiltIn: false };
+    await services.metadata.saveCustomProfile(profile);
+    return reply.code(201).send({ profile });
+  });
+
+  app.delete('/api/profiles/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const existing = await services.metadata.getProfile(id);
+    if (!existing) return reply.code(404).send({ error: 'Profile not found' });
+    if (existing.isBuiltIn) {
+      return reply.code(400).send({ error: 'Built-in profiles cannot be deleted.' });
+    }
+    await services.metadata.deleteCustomProfile(id);
+    return { deleted: true };
+  });
+
+  // --- Workspaces & Documents ---
+  app.get('/api/workspaces', async () => ({
+    workspaces: await services.metadata.listWorkspaces(),
+  }));
+
+  app.post('/api/workspaces', async (req, reply) => {
+    const body = z
+      .object({
+        name: z.string().min(1).max(80),
+        profileId: z.string().min(1).default('general-docs'),
+      })
+      .safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid workspace payload', issues: body.error.issues });
+    }
+
+    const workspace = {
+      id: `${body.data.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 24)}-${crypto.randomBytes(3).toString('hex')}`,
+      name: body.data.name.trim(),
+      profileId: body.data.profileId,
+      createdAt: new Date().toISOString(),
+      documentCount: 0,
+      chunkCount: 0,
+    };
+    await services.metadata.saveWorkspace(workspace);
+    return reply.code(201).send({ workspace });
+  });
+
+  app.patch('/api/workspaces/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const existing = await services.metadata.getWorkspace(id);
+    if (!existing) return reply.code(404).send({ error: 'Workspace not found' });
+
+    const body = z
+      .object({
+        name: z.string().min(1).max(80).optional(),
+        profileId: z.string().min(1).optional(),
+      })
+      .safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid update payload', issues: body.error.issues });
+    }
+
+    const updated = {
+      ...existing,
+      ...(body.data.name ? { name: body.data.name.trim() } : {}),
+      ...(body.data.profileId ? { profileId: body.data.profileId } : {}),
+    };
+    await services.metadata.saveWorkspace(updated);
+    return { workspace: updated };
+  });
+
+  app.delete('/api/workspaces/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (id === 'default') {
+      return reply.code(400).send({ error: 'Default workspace cannot be deleted.' });
+    }
+    const existing = await services.metadata.getWorkspace(id);
+    if (!existing) return reply.code(404).send({ error: 'Workspace not found' });
+
+    const effective = resolveEffectiveConfig(env);
+    await services.vectorStores.get('local').deleteWorkspace(id, effective.vectorStore);
+    if (effective.vectorStore.pineconeApiKey) {
+      await services.vectorStores
+        .get('pinecone')
+        .deleteWorkspace(id, effective.vectorStore)
+        .catch(() => undefined);
+    }
+    await services.metadata.deleteWorkspace(id);
+    await services.cache.deleteByPrefix(`query:${id}:`);
+    return { deleted: true };
+  });
+
+  app.get('/api/workspaces/:id/documents', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const existing = await services.metadata.getWorkspace(id);
+    if (!existing) return reply.code(404).send({ error: 'Workspace not found' });
+    return { documents: await services.metadata.listDocuments(id) };
+  });
+
+  app.delete('/api/workspaces/:id/documents/:docId', async (req, reply) => {
+    const { id, docId } = req.params as { id: string; docId: string };
+    const doc = await services.metadata.getDocument(docId);
+    if (!doc || doc.workspaceId !== id) {
+      return reply.code(404).send({ error: 'Document not found' });
+    }
+    const effective = resolveEffectiveConfig(env, {
+      vectorStore: { provider: doc.vectorStore },
+    });
+    await services.vectorStores
+      .get(doc.vectorStore)
+      .deleteDocument(id, docId, effective.vectorStore)
+      .catch(() => undefined);
+    await services.metadata.deleteDocument(docId);
+    await services.cache.deleteByPrefix(`query:${id}:`);
+    return { deleted: true };
+  });
+
+  app.post('/api/workspaces/:id/stats', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsedConfig = RuntimePipelineConfigSchema.partial().safeParse(
+      (req.body as { config?: unknown } | undefined)?.config ?? {}
+    );
+    if (!parsedConfig.success) {
+      return reply.code(400).send({ error: 'Invalid config', issues: parsedConfig.error.issues });
+    }
+    const effective = resolveEffectiveConfig(env, parsedConfig.data);
+    const stats = await services.vectorStores
+      .get(effective.vectorStore.provider)
+      .getStats(id, effective.vectorStore);
+    return { stats };
+  });
+
+  // --- Ingestion (Multipart file upload + Direct text paste) ---
+  app.post('/api/ingest', async (req, reply) => {
+    const parts = req.parts();
+    let workspaceId = 'default';
+    let rawConfig: Partial<RuntimePipelineConfig> | undefined;
+    let fileBuffer: Buffer | undefined;
+    let filename = 'document.txt';
+    let mimeType = 'text/plain';
+
+    for await (const part of parts) {
+      if (part.type === 'file') {
+        filename = part.filename || 'document.txt';
+        mimeType = part.mimetype || 'text/plain';
+        fileBuffer = await part.toBuffer();
+      } else {
+        const val = String(part.value ?? '');
+        if (part.fieldname === 'workspaceId' && val) workspaceId = val;
+        if (part.fieldname === 'config' && val) {
+          try {
+            rawConfig = RuntimePipelineConfigSchema.partial().parse(JSON.parse(val));
+          } catch (err) {
+            return reply.code(400).send({
+              error: 'Invalid config JSON in multipart form',
+              detail: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+      }
+    }
+
+    if (!fileBuffer || fileBuffer.byteLength === 0) {
+      return reply.code(400).send({ error: 'No non-empty file uploaded.' });
+    }
+
+    const effective = resolveEffectiveConfig(env, rawConfig);
+    try {
+      const result = await services.ingestService.ingest({
+        workspaceId,
+        filename,
+        mimeType,
+        buffer: fileBuffer,
+        config: effective,
+      });
+      return reply.code(201).send(result);
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Failed to ingest file',
+      });
+    }
+  });
+
+  app.post('/api/ingest/text', async (req, reply) => {
+    const body = z
+      .object({
+        workspaceId: z.string().min(1).default('default'),
+        filename: z.string().min(1).max(120).default('pasted-note.md'),
+        content: z.string().min(1),
+        config: RuntimePipelineConfigSchema.partial().optional(),
+      })
+      .safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid text ingest payload', issues: body.error.issues });
+    }
+    const effective = resolveEffectiveConfig(env, body.data.config);
+    try {
+      const result = await services.ingestService.ingest({
+        workspaceId: body.data.workspaceId,
+        filename: body.data.filename,
+        mimeType: 'text/plain',
+        buffer: Buffer.from(body.data.content, 'utf8'),
+        config: effective,
+      });
+      return reply.code(201).send(result);
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Failed to ingest text',
+      });
+    }
+  });
+
+  // --- Query (JSON + SSE Stream) ---
+  app.post('/api/query', async (req, reply) => {
+    const parsed = QueryRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid query request', issues: parsed.error.issues });
+    }
+    const effective = resolveEffectiveConfig(env, parsed.data.config);
+    try {
+      return await services.queryService.execute(parsed.data, effective);
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Query execution failed',
+      });
+    }
+  });
+
+  app.post('/api/query/stream', async (req, reply) => {
+    const parsed = QueryRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid query request', issues: parsed.error.issues });
+    }
+    const effective = resolveEffectiveConfig(env, parsed.data.config);
+
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+
+    const sendEvent = (event: string, data: unknown) => {
+      reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const response = await services.queryService.execute(parsed.data, effective, (token) => {
+        sendEvent('token', { token });
+      });
+      sendEvent('done', response);
+    } catch (err) {
+      sendEvent('error', {
+        error: err instanceof Error ? err.message : 'Streaming query failed',
+      });
+    } finally {
+      reply.raw.end();
+    }
+    return reply;
+  });
+
+  // --- Eval Harness ---
+  app.post('/api/eval', async (req, reply) => {
+    const parsed = EvalRunRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid eval payload', issues: parsed.error.issues });
+    }
+    const effective = resolveEffectiveConfig(env, parsed.data.config);
+    try {
+      return await services.evalService.run(parsed.data, effective);
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Eval run failed',
+      });
+    }
+  });
+
+  app.post('/api/cache/clear', async () => {
+    await services.cache.clear();
+    return { cleared: true, stats: services.cache.stats() };
+  });
+
+  // --- Single-URL Production Static Serving ---
+  if (env.SERVE_STATIC) {
+    const __dirname = path.dirname(fileURLToPath(import.meta.url));
+    const webDist = path.resolve(__dirname, '../../../../web/dist');
+    if (fs.existsSync(webDist)) {
+      await app.register(fastifyStatic, {
+        root: webDist,
+        prefix: '/',
+        wildcard: false,
+      });
+
+      app.setNotFoundHandler(async (req, reply) => {
+        if (req.url.startsWith('/api') || req.url.startsWith('/docs')) {
+          return reply.code(404).send({ error: 'Route not found' });
+        }
+        return reply.sendFile('index.html');
+      });
+    }
+  }
+
+  return app;
+}
