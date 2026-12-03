@@ -13,8 +13,10 @@ import {
   CHUNKING_STRATEGY_CATALOG,
   DomainProfileSchema,
   EMBEDDING_PROVIDER_CATALOG,
+  EmbeddingProviderIdSchema,
   EvalRunRequestSchema,
   LLM_PROVIDER_CATALOG,
+  LLMProviderIdSchema,
   QueryRequestSchema,
   RETRIEVAL_MODE_CATALOG,
   RuntimePipelineConfigSchema,
@@ -32,6 +34,11 @@ import { InMemoryLRUCache } from '../../infrastructure/cache/in-memory-cache.js'
 import { ChunkerRegistry } from '../../infrastructure/chunkers/chunker-registry.js';
 import { EmbeddingProviderRegistry } from '../../infrastructure/embeddings/embedding-registry.js';
 import { LLMProviderRegistry } from '../../infrastructure/llm/llm-registry.js';
+import {
+  discoverEmbeddingModels,
+  discoverLlmModels,
+  pickBestAvailableModel,
+} from '../../infrastructure/llm/model-discovery.js';
 import { JsonMetadataStore } from '../../infrastructure/metadata/json-metadata-store.js';
 import { ParserRegistry } from '../../infrastructure/parsers/parser-registry.js';
 import { VectorStoreRegistry } from '../../infrastructure/vectorstores/vector-store-registry.js';
@@ -96,6 +103,7 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
             level: env.LOG_LEVEL,
             redact: [
               'req.headers.authorization',
+              'req.body.apiKey',
               'req.body.config.llm.apiKey',
               'req.body.config.embedding.apiKey',
               'req.body.config.vectorStore.pineconeApiKey',
@@ -153,21 +161,84 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
     timestamp: new Date().toISOString(),
   }));
 
-  app.get('/api/catalog', async () => ({
-    llmProviders: LLM_PROVIDER_CATALOG,
-    embeddingProviders: EMBEDDING_PROVIDER_CATALOG,
-    vectorStores: VECTOR_STORE_CATALOG,
-    chunkingStrategies: CHUNKING_STRATEGY_CATALOG,
-    retrievalModes: RETRIEVAL_MODE_CATALOG,
-    defaultConfig: buildDefaultPipelineConfig(env),
-    serverKeyAvailability: {
-      groq: Boolean(env.GROQ_API_KEY?.trim()),
-      gemini: Boolean(env.GEMINI_API_KEY?.trim()),
-      openai: Boolean(env.OPENAI_API_KEY?.trim()),
-      anthropic: Boolean(env.ANTHROPIC_API_KEY?.trim()),
-      pinecone: Boolean(env.PINECONE_API_KEY?.trim()),
-    },
-  }));
+  app.get('/api/catalog', async () => {
+    const defaultConfig = buildDefaultPipelineConfig(env);
+    let llmProviders = LLM_PROVIDER_CATALOG.map((p) => ({
+      ...p,
+      suggestedModels: [...p.suggestedModels],
+    }));
+    let embeddingProviders = EMBEDDING_PROVIDER_CATALOG.map((p) => ({
+      ...p,
+      suggestedModels: [...p.suggestedModels],
+    }));
+
+    if (env.NODE_ENV !== 'test') {
+      const cacheKey = 'catalog:live-models:v1';
+      let discovered = await services.cache.get<{
+        groq: string[];
+        gemini: string[];
+        geminiEmb: string[];
+        openai: string[];
+      }>(cacheKey);
+
+      if (!discovered) {
+        const [groq, gemini, geminiEmb, openai] = await Promise.all([
+          discoverLlmModels('groq', env.GROQ_API_KEY, env.GROQ_BASE_URL),
+          discoverLlmModels('gemini', env.GEMINI_API_KEY, env.GEMINI_BASE_URL),
+          discoverEmbeddingModels('gemini', env.GEMINI_API_KEY, env.GEMINI_BASE_URL),
+          discoverLlmModels('openai-compat', env.OPENAI_API_KEY, env.OPENAI_BASE_URL),
+        ]);
+        discovered = { groq, gemini, geminiEmb, openai };
+        await services.cache.set(cacheKey, discovered, 300);
+      }
+
+      llmProviders = llmProviders.map((p) => {
+        if (p.id === 'groq' && discovered.groq.length > 0) {
+          return { ...p, suggestedModels: discovered.groq };
+        }
+        if (p.id === 'gemini' && discovered.gemini.length > 0) {
+          return { ...p, suggestedModels: discovered.gemini };
+        }
+        if (p.id === 'openai-compat' && discovered.openai.length > 0) {
+          return { ...p, suggestedModels: discovered.openai };
+        }
+        return p;
+      });
+
+      embeddingProviders = embeddingProviders.map((p) => {
+        if (p.id === 'gemini' && discovered.geminiEmb.length > 0) {
+          return { ...p, suggestedModels: discovered.geminiEmb };
+        }
+        return p;
+      });
+
+      // Ensure default LLM model is actually accessible by the configured server key
+      const defaultPreset = llmProviders.find((p) => p.id === defaultConfig.llm.provider);
+      if (defaultPreset && defaultPreset.suggestedModels.length > 0) {
+        defaultConfig.llm.model = pickBestAvailableModel(
+          defaultConfig.llm.provider,
+          defaultPreset.suggestedModels,
+          defaultConfig.llm.model
+        );
+      }
+    }
+
+    return {
+      llmProviders,
+      embeddingProviders,
+      vectorStores: VECTOR_STORE_CATALOG,
+      chunkingStrategies: CHUNKING_STRATEGY_CATALOG,
+      retrievalModes: RETRIEVAL_MODE_CATALOG,
+      defaultConfig,
+      serverKeyAvailability: {
+        groq: Boolean(env.GROQ_API_KEY?.trim()),
+        gemini: Boolean(env.GEMINI_API_KEY?.trim()),
+        openai: Boolean(env.OPENAI_API_KEY?.trim()),
+        anthropic: Boolean(env.ANTHROPIC_API_KEY?.trim()),
+        pinecone: Boolean(env.PINECONE_API_KEY?.trim()),
+      },
+    };
+  });
 
   // --- Domain Profiles ---
   app.get('/api/profiles', async () => ({
@@ -626,6 +697,58 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
     ]);
 
     return { llm, embedding, vectorStore };
+  });
+
+  // --- Live Model Discovery Endpoint ---
+  app.post('/api/providers/models', async (req, reply) => {
+    const body = z
+      .object({
+        kind: z.enum(['llm', 'embedding']).default('llm'),
+        provider: z.string().min(1),
+        apiKey: z.string().optional(),
+        baseUrl: z.string().optional(),
+      })
+      .safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid model discovery request', issues: body.error.issues });
+    }
+
+    if (body.data.kind === 'llm') {
+      const providerId = LLMProviderIdSchema.parse(body.data.provider);
+      const effective = resolveEffectiveConfig(env, {
+        llm: {
+          provider: providerId,
+          model: 'placeholder',
+          apiKey: body.data.apiKey,
+          baseUrl: body.data.baseUrl,
+          temperature: 0.2,
+          maxTokens: 1024,
+        },
+      });
+      const models = await discoverLlmModels(
+        providerId,
+        effective.llm.apiKey,
+        effective.llm.baseUrl
+      );
+      return { provider: providerId, kind: 'llm', models };
+    }
+
+    const embId = EmbeddingProviderIdSchema.parse(body.data.provider);
+    const effective = resolveEffectiveConfig(env, {
+      embedding: {
+        provider: embId,
+        model: 'placeholder',
+        apiKey: body.data.apiKey,
+        baseUrl: body.data.baseUrl,
+        autoFallbackToLocal: true,
+      },
+    });
+    const models = await discoverEmbeddingModels(
+      embId,
+      effective.embedding.apiKey,
+      effective.embedding.baseUrl
+    );
+    return { provider: embId, kind: 'embedding', models };
   });
 
   // --- Single-URL Production Static Serving ---

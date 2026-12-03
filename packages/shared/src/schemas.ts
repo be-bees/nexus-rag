@@ -37,7 +37,7 @@ export type ChunkingStrategyId = z.infer<typeof ChunkingStrategyIdSchema>;
 
 export const LLMConfigSchema = z.object({
   provider: LLMProviderIdSchema.default('groq'),
-  model: z.string().min(1).default('llama-3.3-70b-versatile'),
+  model: z.string().min(1).default('llama-3.1-8b-instant'),
   apiKey: z.string().optional(),
   baseUrl: z.string().optional(),
   temperature: z.number().min(0).max(2).default(0.2),

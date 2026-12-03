@@ -176,6 +176,19 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ workspaceId, config }),
     }),
+  discoverModels: (
+    kind: 'llm' | 'embedding',
+    provider: string,
+    apiKey?: string,
+    baseUrl?: string
+  ) =>
+    requestJson<{ provider: string; kind: 'llm' | 'embedding'; models: string[] }>(
+      '/api/providers/models',
+      {
+        method: 'POST',
+        body: JSON.stringify({ kind, provider, apiKey, baseUrl }),
+      }
+    ),
 
   async streamQuery(
     params: {

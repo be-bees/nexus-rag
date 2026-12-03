@@ -35,6 +35,12 @@ interface EngineDrawerProps {
   onClearCache: () => Promise<void>;
   onCheckStoreStats: () => Promise<string>;
   onProbeProviders: () => Promise<ProviderProbeResult>;
+  onDiscoverModels: (
+    kind: 'llm' | 'embedding',
+    provider: string,
+    apiKey?: string,
+    baseUrl?: string
+  ) => Promise<string[]>;
   onRunEval: (cases: EvalCase[]) => Promise<EvalSummary>;
 }
 
@@ -70,12 +76,16 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
   onClearCache,
   onCheckStoreStats,
   onProbeProviders,
+  onDiscoverModels,
   onRunEval,
 }) => {
   const [tab, setTab] = useState<DrawerTab>('config');
   const [storeStatusMsg, setStoreStatusMsg] = useState<string>('');
   const [probeResult, setProbeResult] = useState<ProviderProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
+  const [fetchingLlmModels, setFetchingLlmModels] = useState(false);
+  const [customLlmModelMode, setCustomLlmModelMode] = useState(false);
+  const [liveModelNote, setLiveModelNote] = useState<string>('');
   const [evalJson, setEvalJson] = useState<string>(DEFAULT_EVAL_JSON);
   const [evalSummary, setEvalSummary] = useState<EvalSummary | null>(null);
   const [evalError, setEvalError] = useState<string>('');
@@ -87,6 +97,32 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
       setProbeResult(await onProbeProviders());
     } finally {
       setProbing(false);
+    }
+  };
+
+  const handleFetchLiveLlmModels = async () => {
+    setFetchingLlmModels(true);
+    setLiveModelNote('');
+    try {
+      const models = await onDiscoverModels(
+        'llm',
+        config.llm.provider,
+        config.llm.apiKey,
+        config.llm.baseUrl
+      );
+      if (models.length === 0) {
+        setLiveModelNote('No live models returned (check API key or type a custom model ID).');
+      } else {
+        setLiveModelNote(`Loaded ${models.length} live ${config.llm.provider} models.`);
+        if (!models.includes(config.llm.model)) {
+          onChangeConfig({
+            ...config,
+            llm: { ...config.llm, model: models[0]! },
+          });
+        }
+      }
+    } finally {
+      setFetchingLlmModels(false);
     }
   };
 
@@ -268,27 +304,77 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                   </select>
                 </label>
 
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Model ID (select preset or type any custom model)
-                  </span>
-                  <input
-                    list="llm-models-datalist"
-                    value={config.llm.model}
-                    onChange={(e) =>
-                      onChangeConfig({
-                        ...config,
-                        llm: { ...config.llm, model: e.target.value },
-                      })
-                    }
-                    className={inputCls}
-                  />
-                  <datalist id="llm-models-datalist">
-                    {selectedLlmPreset?.suggestedModels.map((m) => (
-                      <option key={m} value={m} />
-                    ))}
-                  </datalist>
-                </label>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Model ID ({selectedLlmPreset?.suggestedModels.length ?? 0} available)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={fetchingLlmModels}
+                        onClick={() => void handleFetchLiveLlmModels()}
+                        className="text-[11px] font-medium text-indigo-600 hover:text-indigo-500 disabled:opacity-50 dark:text-indigo-400"
+                      >
+                        {fetchingLlmModels ? 'Fetching...' : 'Fetch Live'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomLlmModelMode((v) => !v)}
+                        className="text-[11px] text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                      >
+                        {customLlmModelMode ? 'Use List' : 'Custom'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {customLlmModelMode || !selectedLlmPreset?.suggestedModels.length ? (
+                    <input
+                      type="text"
+                      value={config.llm.model}
+                      placeholder="Enter any model ID..."
+                      onChange={(e) =>
+                        onChangeConfig({
+                          ...config,
+                          llm: { ...config.llm, model: e.target.value },
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  ) : (
+                    <select
+                      value={
+                        selectedLlmPreset.suggestedModels.includes(config.llm.model)
+                          ? config.llm.model
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        if (e.target.value === '__custom__') {
+                          setCustomLlmModelMode(true);
+                        } else {
+                          onChangeConfig({
+                            ...config,
+                            llm: { ...config.llm, model: e.target.value },
+                          });
+                        }
+                      }}
+                      className={inputCls}
+                    >
+                      {selectedLlmPreset.suggestedModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                      {!selectedLlmPreset.suggestedModels.includes(config.llm.model) && (
+                        <option value="__custom__">{config.llm.model} (custom)</option>
+                      )}
+                    </select>
+                  )}
+
+                  {liveModelNote && (
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">{liveModelNote}</p>
+                  )}
+                </div>
 
                 {selectedLlmPreset?.supportsCustomBaseUrl && (
                   <label className="block space-y-1">

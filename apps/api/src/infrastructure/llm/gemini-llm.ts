@@ -30,7 +30,12 @@ export class GeminiLLMAdapter implements LLMProviderPort {
     const baseUrl = (
       config.baseUrl?.trim() || 'https://generativelanguage.googleapis.com/v1beta'
     ).replace(/\/+$/, '');
-    const model = config.model.replace(/^models\//, '');
+    const requestedModel = config.model.replace(/^models\//, '');
+    // Backward compatibility: auto-upgrade retired Gemini Flash models to active gemini-3.5-flash-lite
+    const model =
+      requestedModel === 'gemini-2.5-flash' || requestedModel === 'gemini-2.0-flash'
+        ? 'gemini-3.5-flash-lite'
+        : requestedModel;
     const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     const systemInstruction = messages

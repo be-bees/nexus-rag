@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadAppEnv } from '../src/config/env.js';
 import type { LLMProviderPort } from '../src/domain/ports/llm.port.js';
+import { pickBestAvailableModel } from '../src/infrastructure/llm/model-discovery.js';
 import { buildApp, createDefaultServices } from '../src/interfaces/http/server.js';
 
 describe('Nexus RAG end-to-end API pipeline', () => {
@@ -192,6 +193,22 @@ describe('Nexus RAG end-to-end API pipeline', () => {
     });
     expect(xssRes.statusCode).toBe(200);
     expect(xssRes.json().telemetry.guardrailTriggered).toBe(true);
+
+    // Live model discovery endpoint & best-available selector
+    expect(
+      pickBestAvailableModel('groq', ['openai/gpt-oss-120b', 'llama-3.1-8b-instant'], 'retired-model')
+    ).toBe('openai/gpt-oss-120b');
+    expect(
+      pickBestAvailableModel('gemini', ['gemini-3.5-flash-lite', 'gemini-3.0-flash'], 'gemini-2.5-flash')
+    ).toBe('gemini-3.5-flash-lite');
+
+    const modelsRes = await app.inject({
+      method: 'POST',
+      url: '/api/providers/models',
+      payload: { kind: 'llm', provider: 'groq' },
+    });
+    expect(modelsRes.statusCode).toBe(200);
+    expect(Array.isArray(modelsRes.json().models)).toBe(true);
 
     await app.close();
   });

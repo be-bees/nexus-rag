@@ -22,7 +22,7 @@ const EnvSchema = z.object({
   DATA_DIR: z.string().default('./data'),
 
   DEFAULT_LLM_PROVIDER: LLMProviderIdSchema.default('groq'),
-  DEFAULT_LLM_MODEL: z.string().default('llama-3.3-70b-versatile'),
+  DEFAULT_LLM_MODEL: z.string().default('llama-3.1-8b-instant'),
   DEFAULT_LLM_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.2),
   DEFAULT_LLM_MAX_TOKENS: z.coerce.number().int().min(64).max(16384).default(1536),
 

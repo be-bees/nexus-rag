@@ -98,8 +98,30 @@ export const App: React.FC = () => {
               rawEmbModel === 'text-embedding-004'
                 ? cat.defaultConfig.embedding.model
                 : rawEmbModel;
+
+            const savedLlmProvider = parsed.llm?.provider ?? cat.defaultConfig.llm.provider;
+            const providerLiveModels =
+              cat.llmProviders.find((p) => p.id === savedLlmProvider)?.suggestedModels ?? [];
+            let migratedLlmModel = parsed.llm?.model ?? cat.defaultConfig.llm.model;
+            if (
+              migratedLlmModel === 'gemini-2.5-flash' ||
+              migratedLlmModel === 'gemini-2.0-flash'
+            ) {
+              migratedLlmModel = 'gemini-3.5-flash-lite';
+            } else if (
+              providerLiveModels.length > 0 &&
+              !providerLiveModels.includes(migratedLlmModel) &&
+              migratedLlmModel === 'llama-3.3-70b-versatile'
+            ) {
+              migratedLlmModel = providerLiveModels[0]!;
+            }
+
             const mergedConfig: RuntimePipelineConfig = {
-              llm: { ...cat.defaultConfig.llm, ...parsed.llm },
+              llm: {
+                ...cat.defaultConfig.llm,
+                ...parsed.llm,
+                model: migratedLlmModel,
+              },
               embedding: {
                 ...cat.defaultConfig.embedding,
                 ...parsed.embedding,
@@ -111,9 +133,7 @@ export const App: React.FC = () => {
               retrieval: { ...cat.defaultConfig.retrieval, ...parsed.retrieval },
             };
             setConfig(mergedConfig);
-            if (rawEmbModel === 'text-embedding-004') {
-              localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(mergedConfig));
-            }
+            localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(mergedConfig));
           } catch {
             setConfig(cat.defaultConfig);
           }
@@ -466,6 +486,22 @@ export const App: React.FC = () => {
               }
             }}
             onProbeProviders={() => apiClient.probeProviders(activeWorkspaceId, config)}
+            onDiscoverModels={async (kind, provider, apiKey, baseUrl) => {
+              const res = await apiClient.discoverModels(kind, provider, apiKey, baseUrl);
+              if (res.models.length > 0 && kind === 'llm') {
+                setCatalog((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        llmProviders: prev.llmProviders.map((p) =>
+                          p.id === provider ? { ...p, suggestedModels: res.models } : p
+                        ),
+                      }
+                    : prev
+                );
+              }
+              return res.models;
+            }}
             onRunEval={(cases: EvalCase[]) =>
               apiClient.runEval(activeWorkspaceId, activeProfileId, cases, config)
             }
