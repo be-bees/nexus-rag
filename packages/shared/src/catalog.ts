@@ -81,7 +81,7 @@ export const EMBEDDING_PROVIDER_CATALOG: ProviderPreset<EmbeddingProviderId>[] =
     requiresApiKey: true,
     supportsCustomBaseUrl: true,
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    suggestedModels: ['gemini-embedding-001', 'text-embedding-004'],
+    suggestedModels: ['gemini-embedding-001'],
   },
   {
     id: 'local-sparse',

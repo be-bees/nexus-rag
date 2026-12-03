@@ -52,6 +52,7 @@ export const App: React.FC = () => {
   const [isUploading, setIsUploading] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [bannerNotice, setBannerNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -92,14 +93,27 @@ export const App: React.FC = () => {
         if (saved) {
           try {
             const parsed = JSON.parse(saved) as Partial<RuntimePipelineConfig>;
-            setConfig({
+            const rawEmbModel = parsed.embedding?.model;
+            const migratedEmbModel =
+              rawEmbModel === 'text-embedding-004'
+                ? cat.defaultConfig.embedding.model
+                : rawEmbModel;
+            const mergedConfig: RuntimePipelineConfig = {
               llm: { ...cat.defaultConfig.llm, ...parsed.llm },
-              embedding: { ...cat.defaultConfig.embedding, ...parsed.embedding },
+              embedding: {
+                ...cat.defaultConfig.embedding,
+                ...parsed.embedding,
+                ...(migratedEmbModel ? { model: migratedEmbModel } : {}),
+              },
               vectorStore: { ...cat.defaultConfig.vectorStore, ...parsed.vectorStore },
               cache: { ...cat.defaultConfig.cache, ...parsed.cache },
               chunking: { ...cat.defaultConfig.chunking, ...parsed.chunking },
               retrieval: { ...cat.defaultConfig.retrieval, ...parsed.retrieval },
-            });
+            };
+            setConfig(mergedConfig);
+            if (rawEmbModel === 'text-embedding-004') {
+              localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(mergedConfig));
+            }
           } catch {
             setConfig(cat.defaultConfig);
           }
@@ -217,12 +231,13 @@ export const App: React.FC = () => {
   const handleSeedSample = async (sampleId: string) => {
     if (!config) return;
     setBannerError(null);
+    setBannerNotice(null);
     setIsUploading(true);
     try {
       const res = await apiClient.seedSample(activeWorkspaceId, sampleId, config);
       await Promise.all([loadWorkspaceDocs(activeWorkspaceId), refreshWorkspaces()]);
       if (res.embeddingFallbackReason) {
-        setBannerError(
+        setBannerNotice(
           `Seeded sample with Local Sparse fallback (${res.embeddingFallbackReason})`
         );
       }
@@ -366,6 +381,19 @@ export const App: React.FC = () => {
             type="button"
             onClick={() => setBannerError(null)}
             className="rounded px-2 py-0.5 hover:bg-rose-200/70 dark:hover:bg-rose-900"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {bannerNotice && (
+        <div className="flex items-center justify-between border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/70 dark:text-amber-200">
+          <span>{bannerNotice}</span>
+          <button
+            type="button"
+            onClick={() => setBannerNotice(null)}
+            className="rounded px-2 py-0.5 hover:bg-amber-200/70 dark:hover:bg-amber-900"
           >
             Dismiss
           </button>

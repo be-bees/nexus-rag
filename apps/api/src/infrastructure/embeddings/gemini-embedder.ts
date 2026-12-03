@@ -19,7 +19,10 @@ export class GeminiEmbedder implements EmbeddingProviderPort {
     const baseUrl = (
       config.baseUrl?.trim() || 'https://generativelanguage.googleapis.com/v1beta'
     ).replace(/\/+$/, '');
-    const model = config.model.replace(/^models\//, '');
+    const requestedModel = config.model.replace(/^models\//, '');
+    // Backward compatibility: text-embedding-004 was retired in Gemini v1beta; upgrade transparently.
+    const model =
+      requestedModel === 'text-embedding-004' ? 'gemini-embedding-001' : requestedModel;
     const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:batchEmbedContents?key=${encodeURIComponent(apiKey)}`;
 
     const vectors: number[][] = [];
