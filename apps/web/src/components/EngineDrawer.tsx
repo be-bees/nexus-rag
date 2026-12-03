@@ -1,0 +1,794 @@
+import React, { useState } from 'react';
+import type {
+  EvalCase,
+  EvalSummary,
+  RuntimePipelineConfig,
+  TelemetryTrace,
+} from '@nexus-rag/shared';
+import {
+  Activity,
+  CheckCircle2,
+  Cpu,
+  Database,
+  FlaskConical,
+  RefreshCw,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import type { CatalogResponse } from '../api/client';
+
+interface EngineDrawerProps {
+  catalog: CatalogResponse;
+  config: RuntimePipelineConfig;
+  telemetry?: TelemetryTrace;
+  workspaceId: string;
+  onChangeConfig: (next: RuntimePipelineConfig) => void;
+  onResetConfig: () => void;
+  onClearCache: () => Promise<void>;
+  onCheckStoreStats: () => Promise<string>;
+  onRunEval: (cases: EvalCase[]) => Promise<EvalSummary>;
+}
+
+type DrawerTab = 'config' | 'telemetry' | 'eval';
+
+const DEFAULT_EVAL_JSON = JSON.stringify(
+  [
+    {
+      id: 'eval-grounded',
+      question: 'What are the core technologies or findings described in the uploaded documents?',
+      expectedKeywords: [],
+      expectAbstention: false,
+    },
+    {
+      id: 'eval-abstention',
+      question: 'What is the secret Mars launch date of Project Unicorn-999?',
+      expectedKeywords: [],
+      expectAbstention: true,
+    },
+  ],
+  null,
+  2
+);
+
+export const EngineDrawer: React.FC<EngineDrawerProps> = ({
+  catalog,
+  config,
+  telemetry,
+  onChangeConfig,
+  onResetConfig,
+  onClearCache,
+  onCheckStoreStats,
+  onRunEval,
+}) => {
+  const [tab, setTab] = useState<DrawerTab>('config');
+  const [storeStatusMsg, setStoreStatusMsg] = useState<string>('');
+  const [evalJson, setEvalJson] = useState<string>(DEFAULT_EVAL_JSON);
+  const [evalSummary, setEvalSummary] = useState<EvalSummary | null>(null);
+  const [evalError, setEvalError] = useState<string>('');
+  const [runningEval, setRunningEval] = useState(false);
+
+  const selectedLlmPreset = catalog.llmProviders.find((p) => p.id === config.llm.provider);
+  const selectedEmbPreset = catalog.embeddingProviders.find(
+    (p) => p.id === config.embedding.provider
+  );
+
+  const handleEval = async () => {
+    setEvalError('');
+    setRunningEval(true);
+    try {
+      const parsed = JSON.parse(evalJson) as EvalCase[];
+      const res = await onRunEval(parsed);
+      setEvalSummary(res);
+    } catch (err) {
+      setEvalError(err instanceof Error ? err.message : 'Eval failed');
+    } finally {
+      setRunningEval(false);
+    }
+  };
+
+  return (
+    <aside className="flex h-full w-96 shrink-0 flex-col border-l border-slate-800 bg-slate-900/70">
+      {/* Tabs */}
+      <div className="grid grid-cols-3 border-b border-slate-800 text-xs font-medium">
+        <button
+          type="button"
+          onClick={() => setTab('config')}
+          className={`flex items-center justify-center gap-1.5 py-3 transition ${
+            tab === 'config'
+              ? 'border-b-2 border-indigo-500 text-indigo-300'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Cpu className="h-3.5 w-3.5" /> Engine
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('telemetry')}
+          className={`flex items-center justify-center gap-1.5 py-3 transition ${
+            tab === 'telemetry'
+              ? 'border-b-2 border-indigo-500 text-indigo-300'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Activity className="h-3.5 w-3.5" /> Telemetry
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('eval')}
+          className={`flex items-center justify-center gap-1.5 py-3 transition ${
+            tab === 'eval'
+              ? 'border-b-2 border-indigo-500 text-indigo-300'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <FlaskConical className="h-3.5 w-3.5" /> Evals
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4 text-xs">
+        {tab === 'config' && (
+          <div className="space-y-5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Dynamic Plug-and-Play Config
+              </span>
+              <button
+                type="button"
+                onClick={onResetConfig}
+                className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-indigo-300"
+              >
+                <RefreshCw className="h-3 w-3" /> Reset
+              </button>
+            </div>
+
+            {/* LLM Provider */}
+            <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <h4 className="font-semibold text-slate-200">1. LLM Provider</h4>
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-400">Provider</span>
+                <select
+                  value={config.llm.provider}
+                  onChange={(e) => {
+                    const nextId = e.target.value as RuntimePipelineConfig['llm']['provider'];
+                    const preset = catalog.llmProviders.find((p) => p.id === nextId);
+                    onChangeConfig({
+                      ...config,
+                      llm: {
+                        ...config.llm,
+                        provider: nextId,
+                        model: preset?.suggestedModels[0] ?? config.llm.model,
+                        baseUrl: preset?.defaultBaseUrl,
+                      },
+                    });
+                  }}
+                  className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                >
+                  {catalog.llmProviders.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-400">
+                  Model ID (select preset or type any custom model)
+                </span>
+                <input
+                  list="llm-models-datalist"
+                  value={config.llm.model}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      llm: { ...config.llm, model: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                />
+                <datalist id="llm-models-datalist">
+                  {selectedLlmPreset?.suggestedModels.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
+              </label>
+
+              {selectedLlmPreset?.supportsCustomBaseUrl && (
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">Base URL (optional override)</span>
+                  <input
+                    type="text"
+                    value={config.llm.baseUrl ?? ''}
+                    placeholder={selectedLlmPreset.defaultBaseUrl}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        llm: { ...config.llm, baseUrl: e.target.value || undefined },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                  />
+                </label>
+              )}
+
+              {selectedLlmPreset?.requiresApiKey && (
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">
+                    API Key (optional if set on server)
+                  </span>
+                  <input
+                    type="password"
+                    value={config.llm.apiKey ?? ''}
+                    placeholder="Paste key for runtime override..."
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        llm: { ...config.llm, apiKey: e.target.value || undefined },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                  />
+                </label>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">
+                    Temp ({config.llm.temperature})
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.1}
+                    value={config.llm.temperature}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        llm: { ...config.llm, temperature: Number(e.target.value) },
+                      })
+                    }
+                    className="w-full accent-indigo-500"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">Max Tokens</span>
+                  <input
+                    type="number"
+                    min={128}
+                    max={8192}
+                    value={config.llm.maxTokens}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        llm: { ...config.llm, maxTokens: Number(e.target.value) || 1536 },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                  />
+                </label>
+              </div>
+            </section>
+
+            {/* Embedding Provider */}
+            <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <h4 className="font-semibold text-slate-200">2. Embedding Provider</h4>
+              <select
+                value={config.embedding.provider}
+                onChange={(e) => {
+                  const nextId = e.target.value as RuntimePipelineConfig['embedding']['provider'];
+                  const preset = catalog.embeddingProviders.find((p) => p.id === nextId);
+                  onChangeConfig({
+                    ...config,
+                    embedding: {
+                      ...config.embedding,
+                      provider: nextId,
+                      model: preset?.suggestedModels[0] ?? config.embedding.model,
+                      baseUrl: preset?.defaultBaseUrl,
+                    },
+                  });
+                }}
+                className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+              >
+                {catalog.embeddingProviders.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="col-span-2 block space-y-1">
+                  <span className="text-[11px] text-slate-400">Model</span>
+                  <input
+                    list="emb-models-datalist"
+                    value={config.embedding.model}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        embedding: { ...config.embedding, model: e.target.value },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                  />
+                  <datalist id="emb-models-datalist">
+                    {selectedEmbPreset?.suggestedModels.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">Dims</span>
+                  <input
+                    type="number"
+                    placeholder="auto"
+                    value={config.embedding.dimensions ?? ''}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        embedding: {
+                          ...config.embedding,
+                          dimensions: e.target.value ? Number(e.target.value) : undefined,
+                        },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                  />
+                </label>
+              </div>
+
+              {selectedEmbPreset?.requiresApiKey && (
+                <input
+                  type="password"
+                  value={config.embedding.apiKey ?? ''}
+                  placeholder="Embedding API Key (optional if set in .env)"
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      embedding: { ...config.embedding, apiKey: e.target.value || undefined },
+                    })
+                  }
+                  className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                />
+              )}
+            </section>
+
+            {/* Vector Store */}
+            <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="flex items-center justify-between">
+                <h4 className="font-semibold text-slate-200">3. Vector Store</h4>
+                <button
+                  type="button"
+                  onClick={async () => setStoreStatusMsg(await onCheckStoreStats())}
+                  className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300"
+                >
+                  <Database className="h-3 w-3" /> Check Stats
+                </button>
+              </div>
+              <select
+                value={config.vectorStore.provider}
+                onChange={(e) =>
+                  onChangeConfig({
+                    ...config,
+                    vectorStore: {
+                      ...config.vectorStore,
+                      provider: e.target.value as RuntimePipelineConfig['vectorStore']['provider'],
+                    },
+                  })
+                }
+                className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+              >
+                {catalog.vectorStores.map((vs) => (
+                  <option key={vs.id} value={vs.id}>
+                    {vs.label}
+                  </option>
+                ))}
+              </select>
+
+              {config.vectorStore.provider === 'pinecone' && (
+                <div className="space-y-2 pt-1">
+                  <input
+                    type="text"
+                    value={config.vectorStore.pineconeIndexName ?? ''}
+                    placeholder="Pinecone Index Name (e.g. nexus-rag)"
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        vectorStore: {
+                          ...config.vectorStore,
+                          pineconeIndexName: e.target.value || undefined,
+                        },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                  />
+                  <input
+                    type="text"
+                    value={config.vectorStore.pineconeHost ?? ''}
+                    placeholder="Pinecone Host URL (optional, auto-resolved from index)"
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        vectorStore: {
+                          ...config.vectorStore,
+                          pineconeHost: e.target.value || undefined,
+                        },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                  />
+                  <input
+                    type="password"
+                    value={config.vectorStore.pineconeApiKey ?? ''}
+                    placeholder="Pinecone API Key (optional if set in .env)"
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        vectorStore: {
+                          ...config.vectorStore,
+                          pineconeApiKey: e.target.value || undefined,
+                        },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                  />
+                </div>
+              )}
+
+              {storeStatusMsg && (
+                <p className="rounded bg-slate-900 px-2 py-1 text-[11px] text-slate-300">
+                  {storeStatusMsg}
+                </p>
+              )}
+            </section>
+
+            {/* Chunking, Retrieval & Guardrails */}
+            <section className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <h4 className="font-semibold text-slate-200">4. Chunking, Retrieval & Guardrails</h4>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">Chunk Strategy</span>
+                  <select
+                    value={config.chunking.strategy}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        chunking: {
+                          ...config.chunking,
+                          strategy: e.target.value as RuntimePipelineConfig['chunking']['strategy'],
+                        },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                  >
+                    {catalog.chunkingStrategies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">Retrieval Mode</span>
+                  <select
+                    value={config.retrieval.mode}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        retrieval: {
+                          ...config.retrieval,
+                          mode: e.target.value as RuntimePipelineConfig['retrieval']['mode'],
+                        },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                  >
+                    {catalog.retrievalModes.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">Chunk Size</span>
+                  <input
+                    type="number"
+                    min={200}
+                    max={4000}
+                    value={config.chunking.chunkSize}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        chunking: { ...config.chunking, chunkSize: Number(e.target.value) || 900 },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">Overlap</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={config.chunking.chunkOverlap}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        chunking: {
+                          ...config.chunking,
+                          chunkOverlap: Number(e.target.value) || 150,
+                        },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">Top-K</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={config.retrieval.topK}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        retrieval: { ...config.retrieval, topK: Number(e.target.value) || 6 },
+                      })
+                    }
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-1.5 pt-1 text-[11px] text-slate-300">
+                <label className="flex items-center justify-between">
+                  <span>Multi-step query decomposition</span>
+                  <input
+                    type="checkbox"
+                    checked={config.retrieval.enableMultiStep}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        retrieval: { ...config.retrieval, enableMultiStep: e.target.checked },
+                      })
+                    }
+                    className="accent-indigo-500"
+                  />
+                </label>
+                <label className="flex items-center justify-between">
+                  <span>Strict citation & abstention guardrail</span>
+                  <input
+                    type="checkbox"
+                    checked={config.retrieval.strictGrounding}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        retrieval: { ...config.retrieval, strictGrounding: e.target.checked },
+                      })
+                    }
+                    className="accent-indigo-500"
+                  />
+                </label>
+                <label className="flex items-center justify-between">
+                  <span>Prompt-injection guard</span>
+                  <input
+                    type="checkbox"
+                    checked={config.retrieval.enableInjectionGuard}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        retrieval: { ...config.retrieval, enableInjectionGuard: e.target.checked },
+                      })
+                    }
+                    className="accent-indigo-500"
+                  />
+                </label>
+                <label className="flex items-center justify-between">
+                  <span>Enable LRU response & embed cache</span>
+                  <input
+                    type="checkbox"
+                    checked={config.cache.enabled && !config.cache.bypassCache}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        cache: {
+                          ...config.cache,
+                          enabled: e.target.checked,
+                          bypassCache: !e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-indigo-500"
+                  />
+                </label>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void onClearCache()}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"
+              >
+                <Trash2 className="h-3 w-3" /> Clear In-Memory Cache
+              </button>
+            </section>
+          </div>
+        )}
+
+        {tab === 'telemetry' && (
+          <div className="space-y-4">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Latest Query Observability
+            </h4>
+            {!telemetry ? (
+              <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-slate-500">
+                Ask a question in the chat to inspect retrieval timings, token usage, cost, and agent
+                execution steps.
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <span className="text-[10px] text-slate-400">Total Latency</span>
+                    <p className="text-base font-semibold text-white">{telemetry.totalMs} ms</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <span className="text-[10px] text-slate-400">Cache Status</span>
+                    <p className="text-base font-semibold text-emerald-400">
+                      {telemetry.cacheHit ? 'HIT' : 'MISS'}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <span className="text-[10px] text-slate-400">Retrieval / Embed</span>
+                    <p className="text-sm font-semibold text-slate-200">
+                      {telemetry.retrievalMs}ms / {telemetry.embeddingMs}ms
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <span className="text-[10px] text-slate-400">LLM Inference</span>
+                    <p className="text-sm font-semibold text-slate-200">{telemetry.llmMs} ms</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <span className="text-[10px] text-slate-400">Tokens (In / Out)</span>
+                    <p className="text-sm font-semibold text-slate-200">
+                      {telemetry.promptTokens ?? '-'} / {telemetry.completionTokens ?? '-'}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <span className="text-[10px] text-slate-400">Est. Cost (USD)</span>
+                    <p className="text-sm font-semibold text-slate-200">
+                      ${(telemetry.estimatedCostUsd ?? 0).toFixed(6)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-slate-300">Active Pipeline</div>
+                  <div className="text-[11px] text-slate-400">
+                    LLM: {telemetry.llmProvider} / {telemetry.llmModel}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Embedder: {telemetry.embeddingProvider} / {telemetry.embeddingModel}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Store: {telemetry.vectorStore} · Mode: {telemetry.retrievalMode} (
+                    {telemetry.retrievedCount} hits)
+                  </div>
+                  {telemetry.guardrailTriggered && (
+                    <div className="mt-1 rounded bg-amber-500/15 px-2 py-1 text-[11px] text-amber-300">
+                      Guardrail: {telemetry.guardrailReason}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Agent Execution Trace
+                  </div>
+                  {telemetry.steps.map((s, idx) => (
+                    <div
+                      key={`${s.step}-${idx}`}
+                      className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-[11px] font-semibold text-indigo-300">
+                          {s.step}
+                        </span>
+                        <span className="text-[10px] text-slate-400">{s.durationMs} ms</span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-400">{s.detail}</p>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {tab === 'eval' && (
+          <div className="space-y-4">
+            <div>
+              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Hands-On RAG Eval Harness
+              </h4>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Runs uncached queries against the active workspace and scores keyword recall,
+                citations, and abstention accuracy.
+              </p>
+            </div>
+
+            <textarea
+              rows={9}
+              value={evalJson}
+              onChange={(e) => setEvalJson(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 font-mono text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
+            />
+
+            <button
+              type="button"
+              disabled={runningEval}
+              onClick={() => void handleEval()}
+              className="w-full rounded-lg bg-indigo-600 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {runningEval ? 'Running Eval Suite...' : 'Run Eval Suite'}
+            </button>
+
+            {evalError && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-[11px] text-rose-300">
+                {evalError}
+              </div>
+            )}
+
+            {evalSummary && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <span className="text-[10px] text-slate-400">Pass Rate</span>
+                    <p className="text-base font-semibold text-white">
+                      {Math.round(evalSummary.passRate * 100)}% ({evalSummary.passedCases}/
+                      {evalSummary.totalCases})
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                    <span className="text-[10px] text-slate-400">Citation Rate</span>
+                    <p className="text-base font-semibold text-indigo-300">
+                      {Math.round(evalSummary.citationRate * 100)}%
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {evalSummary.results.map((r) => (
+                    <div
+                      key={r.id}
+                      className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 font-medium text-slate-200">
+                          {r.passed ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <XCircle className="h-3.5 w-3.5 text-rose-400" />
+                          )}
+                          {r.id}
+                        </span>
+                        <span className="text-[10px] text-slate-400">{r.latencyMs}ms</span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-400">{r.reason}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+};
