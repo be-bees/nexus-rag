@@ -15,6 +15,7 @@ import { EmbeddingProviderRegistry } from '../infrastructure/embeddings/embeddin
 import { LLMProviderRegistry } from '../infrastructure/llm/llm-registry.js';
 import { VectorStoreRegistry } from '../infrastructure/vectorstores/vector-store-registry.js';
 import { estimateCostUsd } from './cost-estimator.js';
+import { embedWithFallback } from './embed-with-fallback.js';
 import { checkInputGuardrails, hasInlineCitations } from './guardrails.js';
 
 /**
@@ -146,10 +147,11 @@ export class QueryService {
     });
 
     const store = this.vectorStores.get(config.vectorStore.provider);
-    const embedder = this.embeddings.get(config.embedding.provider);
 
     let embeddingMs = 0;
     let retrievalMs = 0;
+    let activeEmbeddingProvider = config.embedding.provider;
+    let activeEmbeddingModel = config.embedding.model;
     const hitMap = new Map<string, VectorSearchHit>();
 
     for (const sq of subQueries) {
@@ -168,10 +170,19 @@ export class QueryService {
           queryVector = cachedVec;
           embeddingDimensions = cachedVec.length;
         } else {
-          const embRes = await embedder.embed([sq], config.embedding);
+          const embRes = await embedWithFallback(this.embeddings, [sq], config.embedding);
           queryVector = embRes.vectors[0];
           embeddingDimensions = embRes.dimensions;
           modelUsed = embRes.modelUsed;
+          activeEmbeddingProvider = embRes.providerUsed;
+          activeEmbeddingModel = embRes.modelUsed;
+          if (embRes.fallbackReason) {
+            steps.push({
+              step: 'embedding_fallback',
+              detail: `Fell back to local-sparse embeddings: ${embRes.fallbackReason.slice(0, 140)}`,
+              durationMs: Math.round(performance.now() - embStart),
+            });
+          }
           if (config.cache.enabled && queryVector) {
             await this.cache.set(embCacheKey, queryVector, config.cache.ttlSeconds);
           }
@@ -319,8 +330,8 @@ export class QueryService {
         cacheHit: false,
         llmProvider: config.llm.provider,
         llmModel: llmResult.modelUsed,
-        embeddingProvider: config.embedding.provider,
-        embeddingModel: config.embedding.model,
+        embeddingProvider: activeEmbeddingProvider,
+        embeddingModel: activeEmbeddingModel,
         vectorStore: config.vectorStore.provider,
         retrievalMode: config.retrieval.mode,
         retrievedCount: citations.length,

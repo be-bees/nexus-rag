@@ -47,10 +47,11 @@ export type LLMConfig = z.infer<typeof LLMConfigSchema>;
 
 export const EmbeddingConfigSchema = z.object({
   provider: EmbeddingProviderIdSchema.default('gemini'),
-  model: z.string().min(1).default('text-embedding-004'),
+  model: z.string().min(1).default('gemini-embedding-001'),
   apiKey: z.string().optional(),
   baseUrl: z.string().optional(),
   dimensions: z.number().int().positive().optional(),
+  autoFallbackToLocal: z.boolean().default(true),
 });
 export type EmbeddingConfig = z.infer<typeof EmbeddingConfigSchema>;
 

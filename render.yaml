@@ -18,7 +18,7 @@ services:
       - key: DEFAULT_EMBEDDING_PROVIDER
         value: gemini
       - key: DEFAULT_EMBEDDING_MODEL
-        value: text-embedding-004
+        value: gemini-embedding-001
       - key: DEFAULT_VECTOR_STORE
         value: local
       - key: GROQ_API_KEY

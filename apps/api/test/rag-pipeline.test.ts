@@ -132,4 +132,55 @@ describe('Nexus RAG end-to-end API pipeline', () => {
 
     await app.close();
   });
+
+  it('lists samples, seeds workspaces with embedding fallback, and probes providers', async () => {
+    const env = loadAppEnv({
+      NODE_ENV: 'test',
+      DATA_DIR: tmpDir,
+      DEFAULT_EMBEDDING_PROVIDER: 'local-sparse',
+      DEFAULT_LLM_PROVIDER: 'groq',
+    });
+    const services = createDefaultServices(env);
+    services.llms.register({
+      id: 'groq',
+      async generate(_messages, config) {
+        return { content: 'OK', totalTokens: 5, modelUsed: config.model };
+      },
+    });
+
+    const app = await buildApp(services);
+
+    const samplesRes = await app.inject({ method: 'GET', url: '/api/samples' });
+    expect(samplesRes.statusCode).toBe(200);
+    expect(samplesRes.json().samples.length).toBeGreaterThanOrEqual(3);
+
+    // Explicitly request gemini embeddings without a key -> verifies auto-fallback to local-sparse
+    const seedRes = await app.inject({
+      method: 'POST',
+      url: '/api/workspaces/default/seed-sample',
+      payload: {
+        sampleId: 'clinical-brief',
+        config: {
+          embedding: { provider: 'gemini', model: 'gemini-embedding-001', autoFallbackToLocal: true },
+        },
+      },
+    });
+    expect(seedRes.statusCode).toBe(201);
+    const seeded = seedRes.json();
+    expect(seeded.document.embeddingProvider).toBe('local-sparse');
+    expect(seeded.embeddingFallbackReason).toBeTruthy();
+
+    const probeRes = await app.inject({
+      method: 'POST',
+      url: '/api/providers/probe',
+      payload: { workspaceId: 'default' },
+    });
+    expect(probeRes.statusCode).toBe(200);
+    const probe = probeRes.json();
+    expect(probe.llm.ok).toBe(true);
+    expect(probe.embedding.ok).toBe(true);
+    expect(probe.vectorStore.ok).toBe(true);
+
+    await app.close();
+  });
 });

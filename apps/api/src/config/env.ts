@@ -41,7 +41,7 @@ const EnvSchema = z.object({
   OLLAMA_BASE_URL: z.string().default('http://localhost:11434'),
 
   DEFAULT_EMBEDDING_PROVIDER: EmbeddingProviderIdSchema.default('gemini'),
-  DEFAULT_EMBEDDING_MODEL: z.string().default('text-embedding-004'),
+  DEFAULT_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
 
   DEFAULT_VECTOR_STORE: VectorStoreIdSchema.default('local'),
   PINECONE_API_KEY: z.string().optional(),

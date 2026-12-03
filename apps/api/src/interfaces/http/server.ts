@@ -24,6 +24,7 @@ import {
 import { EvalService } from '../../application/eval.service.js';
 import { IngestService } from '../../application/ingest.service.js';
 import { QueryService } from '../../application/query.service.js';
+import { BUILT_IN_SAMPLES } from '../../application/sample-datasets.js';
 import { buildDefaultPipelineConfig, resolveEffectiveConfig, type AppEnv } from '../../config/env.js';
 import type { CachePort } from '../../domain/ports/cache.port.js';
 import type { MetadataStorePort } from '../../domain/ports/metadata-store.port.js';
@@ -443,6 +444,173 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
   app.post('/api/cache/clear', async () => {
     await services.cache.clear();
     return { cleared: true, stats: services.cache.stats() };
+  });
+
+  // --- Built-in Sample Datasets (1-click demo seeding) ---
+  app.get('/api/samples', async () => ({
+    samples: BUILT_IN_SAMPLES.map((s) => ({
+      id: s.id,
+      title: s.title,
+      profileId: s.profileId,
+      filename: s.filename,
+      chunkingStrategy: s.chunkingStrategy,
+      description: s.description,
+      sampleQuestions: s.sampleQuestions,
+      sampleEvalCases: s.sampleEvalCases,
+    })),
+  }));
+
+  app.post('/api/workspaces/:id/seed-sample', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = z
+      .object({
+        sampleId: z.string().min(1),
+        config: RuntimePipelineConfigSchema.partial().optional(),
+      })
+      .safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid seed payload', issues: body.error.issues });
+    }
+    const sample = BUILT_IN_SAMPLES.find((s) => s.id === body.data.sampleId);
+    if (!sample) {
+      return reply.code(404).send({ error: `Sample "${body.data.sampleId}" not found.` });
+    }
+
+    const existingWs = await services.metadata.getWorkspace(id);
+    if (!existingWs) {
+      return reply.code(404).send({ error: 'Workspace not found' });
+    }
+    await services.metadata.saveWorkspace({ ...existingWs, profileId: sample.profileId });
+
+    const baseDefaults = buildDefaultPipelineConfig(env);
+    const effective = resolveEffectiveConfig(env, {
+      ...body.data.config,
+      chunking: {
+        ...baseDefaults.chunking,
+        ...body.data.config?.chunking,
+        strategy: sample.chunkingStrategy,
+      },
+    });
+
+    try {
+      const ingestResult = await services.ingestService.ingest({
+        workspaceId: id,
+        filename: sample.filename,
+        mimeType: 'text/plain',
+        buffer: Buffer.from(sample.content, 'utf8'),
+        config: effective,
+      });
+      return reply.code(201).send({
+        ...ingestResult,
+        sample: {
+          id: sample.id,
+          profileId: sample.profileId,
+          sampleEvalCases: sample.sampleEvalCases,
+        },
+      });
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Failed to seed sample',
+      });
+    }
+  });
+
+  // --- Live Provider Connectivity Probe ---
+  app.post('/api/providers/probe', async (req, reply) => {
+    const body = z
+      .object({
+        workspaceId: z.string().default('default'),
+        config: RuntimePipelineConfigSchema.partial().optional(),
+      })
+      .safeParse(req.body ?? {});
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid probe payload', issues: body.error.issues });
+    }
+    const effective = resolveEffectiveConfig(env, body.data.config);
+
+    const probeLlm = async () => {
+      const t0 = performance.now();
+      try {
+        const res = await services.llms
+          .get(effective.llm.provider)
+          .generate(
+            [{ role: 'user', content: 'Reply with OK only.' }],
+            { ...effective.llm, maxTokens: 16, temperature: 0 }
+          );
+        return {
+          ok: true,
+          provider: effective.llm.provider,
+          model: res.modelUsed,
+          latencyMs: Math.round(performance.now() - t0),
+          detail: `Responded (${res.totalTokens ?? '?'} tokens)`,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          provider: effective.llm.provider,
+          model: effective.llm.model,
+          latencyMs: Math.round(performance.now() - t0),
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      }
+    };
+
+    const probeEmbedding = async () => {
+      const t0 = performance.now();
+      try {
+        const res = await services.embeddings
+          .get(effective.embedding.provider)
+          .embed(['connectivity probe'], effective.embedding);
+        return {
+          ok: true,
+          provider: effective.embedding.provider,
+          model: res.modelUsed,
+          dimensions: res.dimensions,
+          latencyMs: Math.round(performance.now() - t0),
+          detail: `${res.dimensions}-dim vector generated`,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          provider: effective.embedding.provider,
+          model: effective.embedding.model,
+          latencyMs: Math.round(performance.now() - t0),
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      }
+    };
+
+    const probeVectorStore = async () => {
+      const t0 = performance.now();
+      try {
+        const stats = await services.vectorStores
+          .get(effective.vectorStore.provider)
+          .getStats(body.data.workspaceId, effective.vectorStore);
+        return {
+          ok: true,
+          provider: stats.provider,
+          totalVectors: stats.totalVectors,
+          dimensions: stats.dimensions,
+          latencyMs: Math.round(performance.now() - t0),
+          detail: stats.details ?? 'Connected',
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          provider: effective.vectorStore.provider,
+          latencyMs: Math.round(performance.now() - t0),
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      }
+    };
+
+    const [llm, embedding, vectorStore] = await Promise.all([
+      probeLlm(),
+      probeEmbedding(),
+      probeVectorStore(),
+    ]);
+
+    return { llm, embedding, vectorStore };
   });
 
   // --- Single-URL Production Static Serving ---

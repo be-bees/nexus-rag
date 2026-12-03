@@ -77,11 +77,11 @@ export const EMBEDDING_PROVIDER_CATALOG: ProviderPreset<EmbeddingProviderId>[] =
   {
     id: 'gemini',
     label: 'Google Gemini Embeddings (Free Tier)',
-    description: '768-dim dense semantic embeddings via Gemini API.',
+    description: 'Dense semantic embeddings via Gemini API (configurable output dimensions, default 768).',
     requiresApiKey: true,
     supportsCustomBaseUrl: true,
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    suggestedModels: ['text-embedding-004', 'gemini-embedding-001'],
+    suggestedModels: ['gemini-embedding-001', 'text-embedding-004'],
   },
   {
     id: 'local-sparse',

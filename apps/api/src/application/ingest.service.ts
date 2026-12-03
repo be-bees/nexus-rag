@@ -7,6 +7,7 @@ import { ChunkerRegistry } from '../infrastructure/chunkers/chunker-registry.js'
 import { EmbeddingProviderRegistry } from '../infrastructure/embeddings/embedding-registry.js';
 import { ParserRegistry } from '../infrastructure/parsers/parser-registry.js';
 import { VectorStoreRegistry } from '../infrastructure/vectorstores/vector-store-registry.js';
+import { embedWithFallback } from './embed-with-fallback.js';
 
 export interface IngestInput {
   workspaceId: string;
@@ -21,6 +22,7 @@ export interface IngestOutput {
   chunksCreated: number;
   cachedEmbeddings: number;
   durationMs: number;
+  embeddingFallbackReason?: string;
 }
 
 export class IngestService {
@@ -56,7 +58,6 @@ export class IngestService {
     }
 
     const documentId = crypto.randomUUID();
-    const embedder = this.embeddings.get(input.config.embedding.provider);
     const vectors: number[][] = new Array(chunks.length);
     const uncachedIndices: number[] = [];
     const uncachedTexts: string[] = [];
@@ -84,11 +85,15 @@ export class IngestService {
 
     let dimensions = vectors.find((v) => v && v.length > 0)?.length ?? 0;
     let modelUsed = input.config.embedding.model;
+    let providerUsed = input.config.embedding.provider;
+    let embeddingFallbackReason: string | undefined;
 
     if (uncachedTexts.length > 0) {
-      const result = await embedder.embed(uncachedTexts, input.config.embedding);
+      const result = await embedWithFallback(this.embeddings, uncachedTexts, input.config.embedding);
       dimensions = result.dimensions;
       modelUsed = result.modelUsed;
+      providerUsed = result.providerUsed;
+      embeddingFallbackReason = result.fallbackReason;
       for (let j = 0; j < uncachedIndices.length; j += 1) {
         const targetIdx = uncachedIndices[j]!;
         const vec = result.vectors[j] ?? [];
@@ -97,7 +102,7 @@ export class IngestService {
           const hash = crypto
             .createHash('sha256')
             .update(
-              `${input.config.embedding.provider}:${input.config.embedding.model}:${chunks[targetIdx]!.text}`
+              `${providerUsed}:${modelUsed}:${chunks[targetIdx]!.text}`
             )
             .digest('hex');
           await this.cache.set(`emb:${hash}`, vec, input.config.cache.ttlSeconds);
@@ -128,7 +133,7 @@ export class IngestService {
       mimeType: input.mimeType,
       byteSize: input.buffer.byteLength,
       chunkCount: storedChunks.length,
-      embeddingProvider: input.config.embedding.provider,
+      embeddingProvider: providerUsed,
       embeddingModel: modelUsed,
       embeddingDimensions: dimensions,
       vectorStore: input.config.vectorStore.provider,
@@ -144,6 +149,7 @@ export class IngestService {
       chunksCreated: storedChunks.length,
       cachedEmbeddings,
       durationMs: Math.round(performance.now() - start),
+      ...(embeddingFallbackReason ? { embeddingFallbackReason } : {}),
     };
   }
 }
