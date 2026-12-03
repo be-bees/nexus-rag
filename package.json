@@ -12,8 +12,8 @@
     "dev:api": "npm run dev -w @nexus-rag/api",
     "dev:web": "npm run dev -w @nexus-rag/web",
     "build": "npm run build -w @nexus-rag/shared && npm run build -w @nexus-rag/api && npm run build -w @nexus-rag/web",
-    "typecheck": "npm run typecheck -w @nexus-rag/shared && npm run typecheck -w @nexus-rag/api && npm run typecheck -w @nexus-rag/web",
-    "test": "npm run test -w @nexus-rag/shared && npm run test -w @nexus-rag/api",
+    "typecheck": "npm run build -w @nexus-rag/shared && npm run typecheck -w @nexus-rag/shared && npm run typecheck -w @nexus-rag/api && npm run typecheck -w @nexus-rag/web",
+    "test": "npm run build -w @nexus-rag/shared && npm run test -w @nexus-rag/shared && npm run test -w @nexus-rag/api",
     "start": "npm run start -w @nexus-rag/api"
   },
   "devDependencies": {
