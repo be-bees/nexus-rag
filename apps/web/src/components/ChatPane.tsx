@@ -12,10 +12,13 @@ import {
   ChevronUp,
   Download,
   FilePlus2,
+  Menu,
+  Moon,
   Send,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Trash2,
   User,
 } from 'lucide-react';
@@ -42,6 +45,9 @@ interface ChatPaneProps {
   isUploading: boolean;
   isStreaming: boolean;
   drawerOpen: boolean;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
+  onOpenSidebarMobile: () => void;
   onToggleDrawer: () => void;
   onSendQuestion: (question: string) => Promise<void>;
   onSeedSample: (sampleId: string) => Promise<void>;
@@ -60,6 +66,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   isUploading,
   isStreaming,
   drawerOpen,
+  theme,
+  onToggleTheme,
+  onOpenSidebarMobile,
   onToggleDrawer,
   onSendQuestion,
   onSeedSample,
@@ -84,87 +93,120 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   };
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-slate-950">
+    <main className="flex min-w-0 flex-1 flex-col bg-slate-50 dark:bg-slate-950">
       {/* Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/40 px-5 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-sm font-semibold text-white">{workspaceName}</h2>
-            {activeProfile && (
-              <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-medium text-indigo-300 ring-1 ring-indigo-500/30">
-                {activeProfile.name}
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-900/40 sm:px-5 sm:py-3">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenSidebarMobile}
+            aria-label="Open workspaces and documents"
+            className="mt-0.5 rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 lg:hidden"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                {workspaceName}
+              </h2>
+              {activeProfile && (
+                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700 ring-1 ring-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300 sm:px-2.5 sm:text-[11px]">
+                  {activeProfile.name}
+                </span>
+              )}
+            </div>
+            <div className="mt-1 hidden flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 sm:flex">
+              <span>
+                LLM: <strong className="text-slate-800 dark:text-slate-200">{config.llm.provider}</strong>/{config.llm.model}
               </span>
-            )}
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-            <span>
-              LLM: <strong className="text-slate-200">{config.llm.provider}</strong>/{config.llm.model}
-            </span>
-            <span>·</span>
-            <span>
-              Embed: <strong className="text-slate-200">{config.embedding.provider}</strong>
-            </span>
-            <span>·</span>
-            <span>
-              Store: <strong className="text-slate-200">{config.vectorStore.provider}</strong>
-            </span>
-            <span>·</span>
-            <span>
-              Retrieval: <strong className="text-slate-200">{config.retrieval.mode}</strong> (k={config.retrieval.topK})
-            </span>
+              <span>·</span>
+              <span>
+                Embed: <strong className="text-slate-800 dark:text-slate-200">{config.embedding.provider}</strong>
+              </span>
+              <span>·</span>
+              <span>
+                Store: <strong className="text-slate-800 dark:text-slate-200">{config.vectorStore.provider}</strong>
+              </span>
+              <span>·</span>
+              <span>
+                Retrieval: <strong className="text-slate-800 dark:text-slate-200">{config.retrieval.mode}</strong> (k={config.retrieval.topK})
+              </span>
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {turns.length > 0 && (
             <>
               <button
                 type="button"
                 onClick={onExportMarkdown}
                 title="Export chat & citations as Markdown"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 sm:px-2.5"
               >
-                <Download className="h-3.5 w-3.5" /> Export
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Export</span>
               </button>
               <button
                 type="button"
                 onClick={onClearChat}
                 title="Clear workspace chat history"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 sm:px-2.5"
               >
-                <Trash2 className="h-3.5 w-3.5" /> Clear
+                <Trash2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Clear</span>
               </button>
             </>
           )}
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            title={theme === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
+            aria-label="Toggle color theme"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-3.5 w-3.5 text-amber-400" />
+            ) : (
+              <Moon className="h-3.5 w-3.5 text-indigo-600" />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={onToggleDrawer}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 sm:px-3"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-400" />
-            {drawerOpen ? 'Hide Engine & Evals' : 'Engine, Telemetry & Evals'}
+            <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+            <span className="hidden md:inline">
+              {drawerOpen ? 'Hide Engine & Evals' : 'Engine, Telemetry & Evals'}
+            </span>
+            <span className="md:hidden">Engine</span>
           </button>
         </div>
       </header>
 
       {/* Messages Area */}
-      <div ref={scrollRef} className="flex-1 space-y-5 overflow-y-auto px-5 py-6">
+      <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-3 py-4 sm:space-y-5 sm:px-5 sm:py-6">
         {turns.length === 0 ? (
-          <div className="mx-auto mt-10 max-w-2xl rounded-2xl border border-slate-800 bg-slate-900/40 p-6">
-            <div className="flex items-center gap-2 text-indigo-400">
+          <div className="mx-auto mt-2 max-w-2xl rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900/40 sm:mt-8 sm:p-6">
+            <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
               <Sparkles className="h-5 w-5" />
-              <h3 className="text-base font-semibold text-white">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                 Ready to Query Your Knowledge Base
               </h3>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-slate-400">
-              Upload documents or paste text on the left, switch LLM / Embedding / Vector Store
-              adapters dynamically in the Engine drawer, and ask grounded questions below.
+            <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Upload documents or paste text from the sidebar, switch LLM / Embedding / Vector
+              Store adapters dynamically in the Engine drawer, and ask grounded questions below.
             </p>
 
             {!hasDocuments && samples.length > 0 && (
               <div className="mt-4">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Quick Demo — Seed a Sample Knowledge Base (1 Click)
                 </span>
                 <div className="mt-2 grid gap-2 sm:grid-cols-3">
@@ -174,13 +216,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       type="button"
                       disabled={isUploading}
                       onClick={() => void onSeedSample(s.id)}
-                      className="flex flex-col rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-left transition hover:border-indigo-500/60 hover:bg-slate-900 disabled:opacity-50"
+                      className="flex flex-col rounded-xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-indigo-500/60 hover:bg-indigo-50/40 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-950/80 dark:hover:bg-slate-900"
                     >
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-300">
-                        <FilePlus2 className="h-3.5 w-3.5" />
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 dark:text-indigo-300">
+                        <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
                         {s.title}
                       </span>
-                      <span className="mt-1 text-[11px] leading-snug text-slate-400">
+                      <span className="mt-1 text-[11px] leading-snug text-slate-600 dark:text-slate-400">
                         {s.description}
                       </span>
                     </button>
@@ -191,7 +233,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
             {activeProfile && activeProfile.suggestedPrompts.length > 0 && (
               <div className="mt-4">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Try a prompt for {activeProfile.name}
                 </span>
                 <div className="mt-2 grid gap-2">
@@ -200,7 +242,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       key={prompt}
                       type="button"
                       onClick={() => void onSendQuestion(prompt)}
-                      className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-left text-xs text-slate-300 transition hover:border-indigo-500/50 hover:text-white"
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs text-slate-700 transition hover:border-indigo-500/50 hover:text-slate-950 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-300 dark:hover:text-white"
                     >
                       {prompt}
                     </button>
@@ -217,23 +259,23 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             return (
               <div
                 key={turn.id}
-                className={`mx-auto flex max-w-3xl gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
+                className={`mx-auto flex max-w-3xl gap-2 sm:gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
               >
                 {!isUser && (
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600/20 text-indigo-400 ring-1 ring-indigo-500/30">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600 ring-1 ring-indigo-500/20 dark:bg-indigo-600/20 dark:text-indigo-400 dark:ring-indigo-500/30">
                     <Bot className="h-4 w-4" />
                   </div>
                 )}
 
                 <div
-                  className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${
+                  className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm sm:max-w-[85%] sm:px-4 sm:py-3 ${
                     isUser
                       ? 'bg-indigo-600 text-white'
-                      : 'border border-slate-800 bg-slate-900/70 text-slate-100'
+                      : 'border border-slate-200 bg-white text-slate-900 shadow-sm dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-100'
                   }`}
                 >
                   {turn.error ? (
-                    <div className="flex items-start gap-2 text-xs text-rose-300">
+                    <div className="flex items-start gap-2 text-xs text-rose-600 dark:text-rose-300">
                       <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                       <span>{turn.error}</span>
                     </div>
@@ -249,7 +291,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
                   {/* Citations & Telemetry Pill Row */}
                   {!isUser && (turn.citations?.length || turn.telemetry) && (
-                    <div className="mt-3 border-t border-slate-800/80 pt-2.5">
+                    <div className="mt-3 border-t border-slate-200 pt-2.5 dark:border-slate-800/80">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         {turn.citations && turn.citations.length > 0 ? (
                           <button
@@ -260,7 +302,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                 [turn.id]: !showCites,
                               }))
                             }
-                            className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-1 text-indigo-300 hover:bg-slate-700"
+                            className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 font-medium text-indigo-700 hover:bg-indigo-100 dark:bg-slate-800 dark:text-indigo-300 dark:hover:bg-slate-700"
                           >
                             {turn.citations.length} Grounded Sources
                             {showCites ? (
@@ -277,17 +319,17 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectTelemetry(turn.telemetry!)}
-                            className="inline-flex items-center gap-1.5 rounded-md bg-slate-800/70 px-2 py-1 text-slate-300 hover:bg-slate-800"
+                            className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-1 text-slate-700 hover:bg-slate-200 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800"
                           >
-                            <Activity className="h-3 w-3 text-emerald-400" />
+                            <Activity className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
                             <span>{turn.telemetry.totalMs}ms</span>
                             {turn.telemetry.cacheHit && (
-                              <span className="rounded bg-emerald-500/20 px-1 text-[10px] text-emerald-300">
+                              <span className="rounded bg-emerald-100 px-1 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
                                 CACHE HIT
                               </span>
                             )}
                             {turn.telemetry.guardrailTriggered && (
-                              <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-300">
+                              <span className="rounded bg-amber-100 px-1 text-[10px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
                                 GUARDRAIL
                               </span>
                             )}
@@ -300,19 +342,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                           {turn.citations.map((c) => (
                             <div
                               key={c.chunkId}
-                              className="rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 text-xs"
+                              className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/80"
                             >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-indigo-300">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold text-indigo-700 dark:text-indigo-300">
                                   [{c.ref}] {c.filename} (chunk #{c.chunkIndex})
                                 </span>
-                                <span className="text-[10px] text-slate-400">
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400">
                                   score {c.score}
                                   {c.vectorScore !== undefined ? ` · vec ${c.vectorScore}` : ''}
                                   {c.bm25Score !== undefined ? ` · bm25 ${c.bm25Score}` : ''}
                                 </span>
                               </div>
-                              <p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-300">
+                              <p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
                                 {c.excerpt}
                               </p>
                             </div>
@@ -324,7 +366,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 </div>
 
                 {isUser && (
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-slate-300">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                     <User className="h-4 w-4" />
                   </div>
                 )}
@@ -337,24 +379,24 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       {/* Prompt Composer */}
       <form
         onSubmit={handleSubmit}
-        className="border-t border-slate-800 bg-slate-900/40 px-5 py-3.5"
+        className="border-t border-slate-200 bg-white/90 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-900/40 sm:px-5 sm:py-3.5"
       >
         <div className="mx-auto flex max-w-3xl items-center gap-2">
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask anything grounded in this workspace's documents..."
+            placeholder="Ask anything grounded in this workspace..."
             disabled={isStreaming}
-            className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
+            className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500 sm:px-4 sm:py-2.5"
           />
           <button
             type="submit"
             disabled={isStreaming || !input.trim()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50 sm:px-4 sm:py-2.5"
           >
             <Send className="h-4 w-4" />
-            {isStreaming ? 'Running...' : 'Ask'}
+            <span className="hidden sm:inline">{isStreaming ? 'Running...' : 'Ask'}</span>
           </button>
         </div>
       </form>

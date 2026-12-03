@@ -18,6 +18,7 @@ import { Sidebar } from './components/Sidebar';
 
 const CONFIG_STORAGE_KEY = 'nexus-rag:runtime-config:v1';
 const TURNS_STORAGE_KEY = 'nexus-rag:chat-turns:v1';
+const THEME_STORAGE_KEY = 'nexus-rag:theme:v1';
 
 export const App: React.FC = () => {
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
@@ -36,10 +37,32 @@ export const App: React.FC = () => {
     }
   });
   const [latestTelemetry, setLatestTelemetry] = useState<TelemetryTrace | undefined>();
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      return saved === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [isUploading, setIsUploading] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') root.classList.add('dark');
+    else root.classList.remove('dark');
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [theme]);
 
   const loadWorkspaceDocs = useCallback(async (wsId: string) => {
     const res = await apiClient.listDocuments(wsId);
@@ -328,28 +351,28 @@ export const App: React.FC = () => {
 
   if (!catalog || !config) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
+      <div className="flex h-[100dvh] items-center justify-center bg-slate-50 text-sm text-slate-600 dark:bg-slate-950 dark:text-slate-400">
         {bannerError ? `Error: ${bannerError}` : 'Loading Nexus RAG Workbench...'}
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950">
+    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
       {bannerError && (
-        <div className="flex items-center justify-between bg-rose-950/90 px-4 py-2 text-xs text-rose-200 border-b border-rose-800">
+        <div className="flex items-center justify-between border-b border-rose-300 bg-rose-50 px-4 py-2 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/90 dark:text-rose-200">
           <span>{bannerError}</span>
           <button
             type="button"
             onClick={() => setBannerError(null)}
-            className="rounded px-2 py-0.5 hover:bg-rose-900"
+            className="rounded px-2 py-0.5 hover:bg-rose-200/70 dark:hover:bg-rose-900"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar
           workspaces={workspaces}
           activeWorkspaceId={activeWorkspaceId}
@@ -357,6 +380,8 @@ export const App: React.FC = () => {
           activeProfileId={activeProfileId}
           documents={documents}
           isUploading={isUploading}
+          mobileOpen={sidebarMobileOpen}
+          onCloseMobile={() => setSidebarMobileOpen(false)}
           onSelectWorkspace={(id) => void handleSelectWorkspace(id)}
           onCreateWorkspace={handleCreateWorkspace}
           onDeleteWorkspace={handleDeleteWorkspace}
@@ -377,6 +402,9 @@ export const App: React.FC = () => {
           isUploading={isUploading}
           isStreaming={isStreaming}
           drawerOpen={drawerOpen}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onOpenSidebarMobile={() => setSidebarMobileOpen(true)}
           onToggleDrawer={() => setDrawerOpen((v) => !v)}
           onSendQuestion={handleSendQuestion}
           onSeedSample={handleSeedSample}
@@ -395,6 +423,7 @@ export const App: React.FC = () => {
             telemetry={latestTelemetry}
             samples={samples}
             workspaceId={activeWorkspaceId}
+            onCloseMobile={() => setDrawerOpen(false)}
             onChangeConfig={handleUpdateConfig}
             onResetConfig={() => handleUpdateConfig(catalog.defaultConfig)}
             onClearCache={async () => {
