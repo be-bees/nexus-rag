@@ -15,6 +15,37 @@ import type {
   Workspace,
 } from '@nexus-rag/shared';
 
+export interface SampleDatasetSummary {
+  id: string;
+  title: string;
+  profileId: string;
+  filename: string;
+  chunkingStrategy: ChunkingStrategyId;
+  description: string;
+  sampleQuestions: string[];
+  sampleEvalCases: EvalCase[];
+}
+
+export interface ProviderProbeResult {
+  llm: { ok: boolean; provider: string; model?: string; latencyMs: number; detail: string };
+  embedding: {
+    ok: boolean;
+    provider: string;
+    model?: string;
+    dimensions?: number;
+    latencyMs: number;
+    detail: string;
+  };
+  vectorStore: {
+    ok: boolean;
+    provider: string;
+    totalVectors?: number;
+    dimensions?: number;
+    latencyMs: number;
+    detail: string;
+  };
+}
+
 export interface CatalogResponse {
   llmProviders: ProviderPreset<LLMProviderId>[];
   embeddingProviders: ProviderPreset<EmbeddingProviderId>[];
@@ -129,6 +160,22 @@ export const apiClient = {
       body: JSON.stringify({ workspaceId, profileId, cases, config }),
     }),
   clearCache: () => requestJson<{ cleared: boolean }>('/api/cache/clear', { method: 'POST' }),
+  listSamples: () => requestJson<{ samples: SampleDatasetSummary[] }>('/api/samples'),
+  seedSample: (workspaceId: string, sampleId: string, config: RuntimePipelineConfig) =>
+    requestJson<{
+      document: DocumentRecord;
+      chunksCreated: number;
+      embeddingFallbackReason?: string;
+      sample: { id: string; profileId: string; sampleEvalCases: EvalCase[] };
+    }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/seed-sample`, {
+      method: 'POST',
+      body: JSON.stringify({ sampleId, config }),
+    }),
+  probeProviders: (workspaceId: string, config: RuntimePipelineConfig) =>
+    requestJson<ProviderProbeResult>('/api/providers/probe', {
+      method: 'POST',
+      body: JSON.stringify({ workspaceId, config }),
+    }),
 
   async streamQuery(
     params: {

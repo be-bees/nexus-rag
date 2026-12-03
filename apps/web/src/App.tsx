@@ -7,21 +7,34 @@ import type {
   TelemetryTrace,
   Workspace,
 } from '@nexus-rag/shared';
-import { apiClient, type CatalogResponse } from './api/client';
+import {
+  apiClient,
+  type CatalogResponse,
+  type SampleDatasetSummary,
+} from './api/client';
 import { ChatPane, type UiChatTurn } from './components/ChatPane';
 import { EngineDrawer } from './components/EngineDrawer';
 import { Sidebar } from './components/Sidebar';
 
 const CONFIG_STORAGE_KEY = 'nexus-rag:runtime-config:v1';
+const TURNS_STORAGE_KEY = 'nexus-rag:chat-turns:v1';
 
 export const App: React.FC = () => {
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [config, setConfig] = useState<RuntimePipelineConfig | null>(null);
   const [profiles, setProfiles] = useState<DomainProfile[]>([]);
+  const [samples, setSamples] = useState<SampleDatasetSummary[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('default');
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
-  const [turnsByWorkspace, setTurnsByWorkspace] = useState<Record<string, UiChatTurn[]>>({});
+  const [turnsByWorkspace, setTurnsByWorkspace] = useState<Record<string, UiChatTurn[]>>(() => {
+    try {
+      const savedTurns = localStorage.getItem(TURNS_STORAGE_KEY);
+      return savedTurns ? (JSON.parse(savedTurns) as Record<string, UiChatTurn[]>) : {};
+    } catch {
+      return {};
+    }
+  });
   const [latestTelemetry, setLatestTelemetry] = useState<TelemetryTrace | undefined>();
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
@@ -41,14 +54,16 @@ export const App: React.FC = () => {
   useEffect(() => {
     async function bootstrap() {
       try {
-        const [cat, profRes, wsRes] = await Promise.all([
+        const [cat, profRes, wsRes, sampleRes] = await Promise.all([
           apiClient.getCatalog(),
           apiClient.listProfiles(),
           apiClient.listWorkspaces(),
+          apiClient.listSamples(),
         ]);
         setCatalog(cat);
         setProfiles(profRes.profiles);
         setWorkspaces(wsRes.workspaces);
+        setSamples(sampleRes.samples);
 
         const saved = localStorage.getItem(CONFIG_STORAGE_KEY);
         if (saved) {
@@ -87,6 +102,14 @@ export const App: React.FC = () => {
       // Ignore storage quota issues
     }
   };
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TURNS_STORAGE_KEY, JSON.stringify(turnsByWorkspace));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [turnsByWorkspace]);
 
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
   const activeProfileId = activeWorkspace?.profileId ?? 'general-docs';
@@ -166,6 +189,68 @@ export const App: React.FC = () => {
   const handleDeleteDocument = async (docId: string) => {
     await apiClient.deleteDocument(activeWorkspaceId, docId);
     await Promise.all([loadWorkspaceDocs(activeWorkspaceId), refreshWorkspaces()]);
+  };
+
+  const handleSeedSample = async (sampleId: string) => {
+    if (!config) return;
+    setBannerError(null);
+    setIsUploading(true);
+    try {
+      const res = await apiClient.seedSample(activeWorkspaceId, sampleId, config);
+      await Promise.all([loadWorkspaceDocs(activeWorkspaceId), refreshWorkspaces()]);
+      if (res.embeddingFallbackReason) {
+        setBannerError(
+          `Seeded sample with Local Sparse fallback (${res.embeddingFallbackReason})`
+        );
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Sample seeding failed');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleClearChat = () => {
+    setTurnsByWorkspace((prev) => ({
+      ...prev,
+      [activeWorkspaceId]: [],
+    }));
+    setLatestTelemetry(undefined);
+  };
+
+  const handleExportMarkdown = () => {
+    const turns = turnsByWorkspace[activeWorkspaceId] ?? [];
+    if (turns.length === 0) return;
+    const lines: string[] = [
+      `# Nexus RAG Session Export — ${activeWorkspace?.name ?? activeWorkspaceId}`,
+      `Profile: ${activeProfile?.name ?? activeProfileId}`,
+      `Exported: ${new Date().toISOString()}`,
+      '',
+    ];
+    for (const t of turns) {
+      lines.push(`## ${t.role === 'user' ? 'Question' : 'Answer'}`);
+      lines.push(t.content || t.error || '');
+      if (t.citations && t.citations.length > 0) {
+        lines.push('', '### Grounded Sources');
+        for (const c of t.citations) {
+          lines.push(`- **[${c.ref}] ${c.filename} (chunk #${c.chunkIndex}, score ${c.score})**: ${c.excerpt.replace(/\n+/g, ' ').slice(0, 220)}...`);
+        }
+      }
+      if (t.telemetry) {
+        lines.push(
+          '',
+          `_Telemetry: ${t.telemetry.totalMs}ms | LLM=${t.telemetry.llmProvider}/${t.telemetry.llmModel} | Embed=${t.telemetry.embeddingProvider} | Store=${t.telemetry.vectorStore} | Cache=${t.telemetry.cacheHit ? 'HIT' : 'MISS'}_`
+        );
+      }
+      lines.push('');
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nexus-rag-${activeWorkspaceId}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleSendQuestion = async (question: string) => {
@@ -287,10 +372,16 @@ export const App: React.FC = () => {
           activeProfile={activeProfile}
           config={config}
           turns={turnsByWorkspace[activeWorkspaceId] ?? []}
+          samples={samples}
+          hasDocuments={documents.length > 0}
+          isUploading={isUploading}
           isStreaming={isStreaming}
           drawerOpen={drawerOpen}
           onToggleDrawer={() => setDrawerOpen((v) => !v)}
           onSendQuestion={handleSendQuestion}
+          onSeedSample={handleSeedSample}
+          onClearChat={handleClearChat}
+          onExportMarkdown={handleExportMarkdown}
           onSelectTelemetry={(t) => {
             setLatestTelemetry(t);
             setDrawerOpen(true);
@@ -302,6 +393,7 @@ export const App: React.FC = () => {
             catalog={catalog}
             config={config}
             telemetry={latestTelemetry}
+            samples={samples}
             workspaceId={activeWorkspaceId}
             onChangeConfig={handleUpdateConfig}
             onResetConfig={() => handleUpdateConfig(catalog.defaultConfig)}
@@ -316,6 +408,7 @@ export const App: React.FC = () => {
                 return err instanceof Error ? err.message : 'Stats check failed';
               }
             }}
+            onProbeProviders={() => apiClient.probeProviders(activeWorkspaceId, config)}
             onRunEval={(cases: EvalCase[]) =>
               apiClient.runEval(activeWorkspaceId, activeProfileId, cases, config)
             }

@@ -10,14 +10,18 @@ import {
   Bot,
   ChevronDown,
   ChevronUp,
+  Download,
+  FilePlus2,
   Send,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   User,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { SampleDatasetSummary } from '../api/client';
 
 export interface UiChatTurn {
   id: string;
@@ -33,10 +37,16 @@ interface ChatPaneProps {
   activeProfile?: DomainProfile;
   config: RuntimePipelineConfig;
   turns: UiChatTurn[];
+  samples: SampleDatasetSummary[];
+  hasDocuments: boolean;
+  isUploading: boolean;
   isStreaming: boolean;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onSendQuestion: (question: string) => Promise<void>;
+  onSeedSample: (sampleId: string) => Promise<void>;
+  onClearChat: () => void;
+  onExportMarkdown: () => void;
   onSelectTelemetry: (telemetry: TelemetryTrace) => void;
 }
 
@@ -45,10 +55,16 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   activeProfile,
   config,
   turns,
+  samples,
+  hasDocuments,
+  isUploading,
   isStreaming,
   drawerOpen,
   onToggleDrawer,
   onSendQuestion,
+  onSeedSample,
+  onClearChat,
+  onExportMarkdown,
   onSelectTelemetry,
 }) => {
   const [input, setInput] = useState('');
@@ -99,14 +115,36 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleDrawer}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-400" />
-          {drawerOpen ? 'Hide Engine & Evals' : 'Engine, Telemetry & Evals'}
-        </button>
+        <div className="flex items-center gap-2">
+          {turns.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={onExportMarkdown}
+                title="Export chat & citations as Markdown"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                <Download className="h-3.5 w-3.5" /> Export
+              </button>
+              <button
+                type="button"
+                onClick={onClearChat}
+                title="Clear workspace chat history"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Clear
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={onToggleDrawer}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-400" />
+            {drawerOpen ? 'Hide Engine & Evals' : 'Engine, Telemetry & Evals'}
+          </button>
+        </div>
       </header>
 
       {/* Messages Area */}
@@ -123,6 +161,34 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               Upload documents or paste text on the left, switch LLM / Embedding / Vector Store
               adapters dynamically in the Engine drawer, and ask grounded questions below.
             </p>
+
+            {!hasDocuments && samples.length > 0 && (
+              <div className="mt-4">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                  Quick Demo — Seed a Sample Knowledge Base (1 Click)
+                </span>
+                <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                  {samples.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      disabled={isUploading}
+                      onClick={() => void onSeedSample(s.id)}
+                      className="flex flex-col rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-left transition hover:border-indigo-500/60 hover:bg-slate-900 disabled:opacity-50"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-300">
+                        <FilePlus2 className="h-3.5 w-3.5" />
+                        {s.title}
+                      </span>
+                      <span className="mt-1 text-[11px] leading-snug text-slate-400">
+                        {s.description}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {activeProfile && activeProfile.suggestedPrompts.length > 0 && (
               <div className="mt-4">
                 <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">

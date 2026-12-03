@@ -1,6 +1,7 @@
 # Nexus RAG — Plug-and-Play Document Intelligence Workbench
 
 > **Assignment Submission — AI Forward Deployed Engineer (Option 1: Chat With Your Docs)**  
+> **Live Demo:** `https://nexus-rag-5njg.onrender.com` · **OpenAPI Docs:** `https://nexus-rag-5njg.onrender.com/docs`  
 > A modular, provider-agnostic conversational RAG system built in TypeScript (`Node.js + Fastify + React`) where LLMs, embedding models, vector stores, chunking strategies, retrieval modes, and domain profiles are dynamically swappable at runtime with zero hardcoded vendor lock-in.
 
 ---
@@ -104,8 +105,8 @@ Instead of building four separate brittle prototypes, **Option 1 ("Chat With You
 ### Embedding Strategy & Solving the "Groq Has No Embeddings" Gap
 - **Problem:** Groq provides fast LLM inference, not general text embeddings.
 - **Final Decision:** Decoupled `EmbeddingProviderPort` from `LLMProviderPort` and shipped:
-  1. **Google Gemini Embeddings** (`text-embedding-004` / `gemini-embedding-001`) for free-tier dense semantic vectors.
-  2. **`LocalSparseEmbedder`** (`local-hash-tfidf-512` FNV-1a unigram/bigram hashing) as a deterministic zero-API-key fallback.
+  1. **Google Gemini Embeddings** (`gemini-embedding-001` / `text-embedding-004`) for free-tier dense semantic vectors.
+  2. **`LocalSparseEmbedder`** (`local-hash-tfidf-512` FNV-1a unigram/bigram hashing) as a deterministic zero-API-key fallback (with automatic fallback toggle `autoFallbackToLocal` if an external embedding API fails or lacks a key).
   3. **OpenAI-compatible & Ollama** adapters for flexibility.
 - **Backward Compatibility Safeguard:** Every stored chunk records `embeddingModel` and `embeddingDimensions`. Cosine similarity only compares vectors produced by compatible dimensions/models, and `PineconeVectorStore` runs a pre-flight index dimension check before upserting or querying.
 

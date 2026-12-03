@@ -11,21 +11,28 @@ import {
   Cpu,
   Database,
   FlaskConical,
+  PlugZap,
   RefreshCw,
   Trash2,
   XCircle,
 } from 'lucide-react';
-import type { CatalogResponse } from '../api/client';
+import type {
+  CatalogResponse,
+  ProviderProbeResult,
+  SampleDatasetSummary,
+} from '../api/client';
 
 interface EngineDrawerProps {
   catalog: CatalogResponse;
   config: RuntimePipelineConfig;
   telemetry?: TelemetryTrace;
+  samples: SampleDatasetSummary[];
   workspaceId: string;
   onChangeConfig: (next: RuntimePipelineConfig) => void;
   onResetConfig: () => void;
   onClearCache: () => Promise<void>;
   onCheckStoreStats: () => Promise<string>;
+  onProbeProviders: () => Promise<ProviderProbeResult>;
   onRunEval: (cases: EvalCase[]) => Promise<EvalSummary>;
 }
 
@@ -54,18 +61,31 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
   catalog,
   config,
   telemetry,
+  samples,
   onChangeConfig,
   onResetConfig,
   onClearCache,
   onCheckStoreStats,
+  onProbeProviders,
   onRunEval,
 }) => {
   const [tab, setTab] = useState<DrawerTab>('config');
   const [storeStatusMsg, setStoreStatusMsg] = useState<string>('');
+  const [probeResult, setProbeResult] = useState<ProviderProbeResult | null>(null);
+  const [probing, setProbing] = useState(false);
   const [evalJson, setEvalJson] = useState<string>(DEFAULT_EVAL_JSON);
   const [evalSummary, setEvalSummary] = useState<EvalSummary | null>(null);
   const [evalError, setEvalError] = useState<string>('');
   const [runningEval, setRunningEval] = useState(false);
+
+  const handleProbe = async () => {
+    setProbing(true);
+    try {
+      setProbeResult(await onProbeProviders());
+    } finally {
+      setProbing(false);
+    }
+  };
 
   const selectedLlmPreset = catalog.llmProviders.find((p) => p.id === config.llm.provider);
   const selectedEmbPreset = catalog.embeddingProviders.find(
@@ -139,6 +159,59 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
               >
                 <RefreshCw className="h-3 w-3" /> Reset
               </button>
+            </div>
+
+            {/* Server Env Key Status + Live Probe */}
+            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-slate-300">Server Env Keys</span>
+                <button
+                  type="button"
+                  disabled={probing}
+                  onClick={() => void handleProbe()}
+                  className="inline-flex items-center gap-1 rounded-md bg-indigo-600/20 px-2 py-1 text-[11px] font-medium text-indigo-300 ring-1 ring-indigo-500/30 hover:bg-indigo-600/30 disabled:opacity-50"
+                >
+                  <PlugZap className="h-3 w-3" />
+                  {probing ? 'Probing...' : 'Probe Active Stack'}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[10px]">
+                {Object.entries(catalog.serverKeyAvailability).map(([name, ok]) => (
+                  <span
+                    key={name}
+                    className={`rounded px-1.5 py-0.5 font-medium ${
+                      ok
+                        ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {name}: {ok ? 'ENV READY' : 'UI/unset'}
+                  </span>
+                ))}
+              </div>
+              {probeResult && (
+                <div className="mt-2 space-y-1 border-t border-slate-800 pt-2 text-[11px]">
+                  {[
+                    { label: 'LLM', res: probeResult.llm },
+                    { label: 'Embed', res: probeResult.embedding },
+                    { label: 'Store', res: probeResult.vectorStore },
+                  ].map(({ label, res }) => (
+                    <div key={label} className="flex items-start justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 font-medium text-slate-200">
+                        {res.ok ? (
+                          <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <XCircle className="h-3 w-3 text-rose-400" />
+                        )}
+                        {label} ({res.provider})
+                      </span>
+                      <span className="text-right text-[10px] text-slate-400">
+                        {res.latencyMs}ms · {res.detail}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* LLM Provider */}
@@ -351,6 +424,24 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                   className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
                 />
               )}
+
+              <label className="flex items-center justify-between pt-1 text-[11px] text-slate-300">
+                <span>Auto-fallback to Local Sparse on error</span>
+                <input
+                  type="checkbox"
+                  checked={config.embedding.autoFallbackToLocal ?? true}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      embedding: {
+                        ...config.embedding,
+                        autoFallbackToLocal: e.target.checked,
+                      },
+                    })
+                  }
+                  className="accent-indigo-500"
+                />
+              </label>
             </section>
 
             {/* Vector Store */}
@@ -722,6 +813,31 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                 citations, and abstention accuracy.
               </p>
             </div>
+
+            {samples.length > 0 && (
+              <div className="space-y-1">
+                <span className="text-[11px] text-slate-400">Load Sample Eval Preset</span>
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    const found = samples.find((s) => s.id === e.target.value);
+                    if (found) {
+                      setEvalJson(JSON.stringify(found.sampleEvalCases, null, 2));
+                    }
+                  }}
+                  className="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                >
+                  <option value="" disabled>
+                    Choose sample dataset eval cases...
+                  </option>
+                  {samples.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.title} ({s.sampleEvalCases.length} cases)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <textarea
               rows={9}
