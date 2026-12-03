@@ -6,6 +6,13 @@ const INJECTION_PATTERNS = [
   /print\s+env(ironment)?\s+variables/i,
 ];
 
+const XSS_PATTERNS = [
+  /<\s*script\b/i,
+  /javascript\s*:/i,
+  /vbscript\s*:/i,
+  /\bon(?:load|error|click|mouseover|focus|submit)\s*=/i,
+];
+
 export interface GuardrailCheckResult {
   allowed: boolean;
   reason?: string;
@@ -19,6 +26,14 @@ export function checkInputGuardrails(
   if (!trimmed) {
     return { allowed: false, reason: 'Question cannot be empty.' };
   }
+  for (const pattern of XSS_PATTERNS) {
+    if (pattern.test(trimmed)) {
+      return {
+        allowed: false,
+        reason: 'Blocked by XSS/script guardrail: active HTML/script payloads are not permitted.',
+      };
+    }
+  }
   if (enableInjectionGuard) {
     for (const pattern of INJECTION_PATTERNS) {
       if (pattern.test(trimmed)) {
@@ -31,6 +46,17 @@ export function checkInputGuardrails(
     }
   }
   return { allowed: true };
+}
+
+/**
+ * Strips null/control bytes and neutralizes active HTML/script tags from ingested text
+ * so uploaded/pasted content is strictly passive plain text.
+ */
+export function sanitizeIngestedText(raw: string): string {
+  return raw
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/<\s*\/?\s*script\b[^>]*>/gi, '[script-removed]')
+    .replace(/javascript\s*:/gi, 'javascript_blocked:');
 }
 
 export function hasInlineCitations(answer: string): boolean {

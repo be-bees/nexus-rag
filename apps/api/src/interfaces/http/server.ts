@@ -131,6 +131,21 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
     routePrefix: '/docs',
   });
 
+  // HTTP security headers (XSS, MIME-sniffing, clickjacking protection)
+  app.addHook('onSend', async (req, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (!req.url.startsWith('/docs')) {
+      reply.header(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+      );
+    }
+    return payload;
+  });
+
   app.get('/api/health', async () => ({
     status: 'ok',
     uptimeSeconds: Math.round(process.uptime()),

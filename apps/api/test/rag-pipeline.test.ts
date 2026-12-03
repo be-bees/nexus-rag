@@ -176,10 +176,22 @@ describe('Nexus RAG end-to-end API pipeline', () => {
       payload: { workspaceId: 'default' },
     });
     expect(probeRes.statusCode).toBe(200);
+    expect(probeRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(probeRes.headers['x-frame-options']).toBe('DENY');
+    expect(probeRes.headers['content-security-policy']).toContain("script-src 'self'");
     const probe = probeRes.json();
     expect(probe.llm.ok).toBe(true);
     expect(probe.embedding.ok).toBe(true);
     expect(probe.vectorStore.ok).toBe(true);
+
+    // Block XSS script payloads in chat query
+    const xssRes = await app.inject({
+      method: 'POST',
+      url: '/api/query',
+      payload: { workspaceId: 'default', question: '<script>fetch("https://evil.test")</script>' },
+    });
+    expect(xssRes.statusCode).toBe(200);
+    expect(xssRes.json().telemetry.guardrailTriggered).toBe(true);
 
     await app.close();
   });

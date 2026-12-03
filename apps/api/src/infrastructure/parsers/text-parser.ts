@@ -15,15 +15,11 @@ const SUPPORTED_TEXT_EXTS = new Set([
   '.yml',
   '.ts',
   '.tsx',
-  '.js',
-  '.jsx',
   '.py',
   '.go',
   '.rs',
   '.java',
   '.sql',
-  '.html',
-  '.xml',
 ]);
 
 export class TextDocumentParser implements DocumentParserPort {
@@ -31,10 +27,18 @@ export class TextDocumentParser implements DocumentParserPort {
 
   supports(filename: string, mimeType: string): boolean {
     const ext = path.extname(filename).toLowerCase();
-    return mimeType.startsWith('text/') || mimeType === 'application/json' || SUPPORTED_TEXT_EXTS.has(ext);
+    // Only allow safe plain-text MIME types or explicitly vetted extensions (exclude text/html, text/javascript)
+    if (mimeType === 'text/plain' || mimeType === 'text/markdown' || mimeType === 'text/csv' || mimeType === 'application/json') {
+      return !ext || SUPPORTED_TEXT_EXTS.has(ext);
+    }
+    return SUPPORTED_TEXT_EXTS.has(ext);
   }
 
   async parse(buffer: Buffer, filename: string): Promise<ParsedDocument> {
+    if (buffer.includes(0)) {
+      throw new Error(`Rejected "${filename}": binary null bytes detected in text upload.`);
+    }
+
     const ext = path.extname(filename).toLowerCase();
     let text = buffer.toString('utf8').replace(/\r\n/g, '\n').trim();
 

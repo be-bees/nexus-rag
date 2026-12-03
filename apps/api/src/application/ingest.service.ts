@@ -8,6 +8,7 @@ import { EmbeddingProviderRegistry } from '../infrastructure/embeddings/embeddin
 import { ParserRegistry } from '../infrastructure/parsers/parser-registry.js';
 import { VectorStoreRegistry } from '../infrastructure/vectorstores/vector-store-registry.js';
 import { embedWithFallback } from './embed-with-fallback.js';
+import { sanitizeIngestedText } from './guardrails.js';
 
 export interface IngestInput {
   workspaceId: string;
@@ -43,12 +44,13 @@ export class IngestService {
     }
 
     const parsed = await this.parsers.parse(input.buffer, input.filename, input.mimeType);
-    if (!parsed.text.trim()) {
+    const sanitizedText = sanitizeIngestedText(parsed.text);
+    if (!sanitizedText.trim()) {
       throw new Error(`No extractable text found in "${input.filename}".`);
     }
 
     const chunker = this.chunkers.get(input.config.chunking.strategy);
-    const chunks = chunker.chunk(parsed.text, input.config.chunking, {
+    const chunks = chunker.chunk(sanitizedText, input.config.chunking, {
       ...parsed.metadata,
       workspaceId: input.workspaceId,
     });

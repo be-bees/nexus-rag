@@ -283,7 +283,22 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     <p className="whitespace-pre-wrap text-sm">{turn.content}</p>
                   ) : (
                     <div className="markdown-body text-sm">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        urlTransform={(url) => {
+                          const normalized = url.trim().toLowerCase();
+                          if (
+                            normalized.startsWith('http://') ||
+                            normalized.startsWith('https://') ||
+                            normalized.startsWith('mailto:') ||
+                            normalized.startsWith('#') ||
+                            normalized.startsWith('/')
+                          ) {
+                            return url;
+                          }
+                          return '';
+                        }}
+                      >
                         {turn.content || (isStreaming ? 'Thinking...' : '')}
                       </ReactMarkdown>
                     </div>

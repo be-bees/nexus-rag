@@ -261,7 +261,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".pdf,.txt,.md,.markdown,.json,.csv,.vtt,.srt,.ts,.tsx,.js,.py,.go,.sql,.yaml,.yml"
+              accept=".pdf,.txt,.md,.markdown,.json,.csv,.tsv,.vtt,.srt,.log,.yaml,.yml,.ts,.tsx,.py,.go,.rs,.java,.sql"
               className="hidden"
               onChange={(e) => {
                 if (e.target.files && e.target.files.length > 0) {
