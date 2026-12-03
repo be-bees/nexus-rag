@@ -16,7 +16,7 @@ import { ChatPane, type UiChatTurn } from './components/ChatPane';
 import { EngineDrawer } from './components/EngineDrawer';
 import { Sidebar } from './components/Sidebar';
 
-const CONFIG_STORAGE_KEY = 'nexus-rag:runtime-config:v1';
+const CONFIG_STORAGE_KEY = 'nexus-rag:runtime-config:v2';
 const TURNS_STORAGE_KEY = 'nexus-rag:chat-turns:v1';
 const THEME_STORAGE_KEY = 'nexus-rag:theme:v1';
 

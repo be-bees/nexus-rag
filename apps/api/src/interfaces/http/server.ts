@@ -212,7 +212,12 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
         return p;
       });
 
-      // Ensure default LLM model is actually accessible by the configured server key
+      // Ensure default LLM provider & model are actually accessible by the configured server key
+      if (defaultConfig.llm.provider === 'groq' && discovered.groq.length === 0 && discovered.gemini.length > 0) {
+        defaultConfig.llm.provider = 'gemini';
+        defaultConfig.llm.model = 'gemini-3.5-flash-lite';
+      }
+
       const defaultPreset = llmProviders.find((p) => p.id === defaultConfig.llm.provider);
       if (defaultPreset && defaultPreset.suggestedModels.length > 0) {
         defaultConfig.llm.model = pickBestAvailableModel(
@@ -220,6 +225,17 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
           defaultPreset.suggestedModels,
           defaultConfig.llm.model
         );
+      }
+
+      if (defaultConfig.embedding.provider === 'gemini') {
+        if (discovered.geminiEmb.length > 0) {
+          defaultConfig.embedding.model = discovered.geminiEmb.includes('gemini-embedding-001')
+            ? 'gemini-embedding-001'
+            : discovered.geminiEmb[0]!;
+        } else {
+          defaultConfig.embedding.provider = 'local-sparse';
+          defaultConfig.embedding.model = 'local-hash-tfidf-512';
+        }
       }
     }
 
