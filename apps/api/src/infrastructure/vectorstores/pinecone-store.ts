@@ -402,10 +402,12 @@ export class PineconeVectorStore implements VectorStorePort {
   }
 
   private extractMatchRecord(match: PineconeQueryMatch): Record<string, unknown> {
-    if (match.metadata && typeof match.metadata === 'object') return match.metadata;
-    if (match.document && typeof match.document === 'object') return match.document;
-    if (match.fields && typeof match.fields === 'object') return match.fields;
-    return match;
+    return {
+      ...match,
+      ...(match.fields && typeof match.fields === 'object' ? match.fields : {}),
+      ...(match.document && typeof match.document === 'object' ? match.document : {}),
+      ...(match.metadata && typeof match.metadata === 'object' ? match.metadata : {}),
+    };
   }
 
   private async searchDocumentsApi(
@@ -416,7 +418,17 @@ export class PineconeVectorStore implements VectorStorePort {
     const schema = resolved.schemaInfo ?? {};
     const scoreBy: Array<Record<string, unknown>> = [];
 
-    if (schema.embedTextField) {
+    if (
+      schema.denseVectorField &&
+      query.queryVector?.length &&
+      (resolved.dimension === undefined || query.queryVector.length === resolved.dimension)
+    ) {
+      scoreBy.push({
+        type: 'dense_vector',
+        fields: [schema.denseVectorField],
+        values: query.queryVector,
+      });
+    } else if (schema.embedTextField) {
       scoreBy.push({
         type: 'embed',
         fields: [schema.embedTextField],
@@ -440,21 +452,57 @@ export class PineconeVectorStore implements VectorStorePort {
       );
     }
 
-    const res = await fetch(
-      `https://${resolved.host}/namespaces/${encodeURIComponent(namespace)}/documents/search`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Api-Key': resolved.apiKey,
-          'X-Pinecone-Api-Version': PINECONE_API_VERSION,
-        },
-        body: JSON.stringify({
-          top_k: query.topK * 2,
-          score_by: scoreBy,
-        }),
-      }
+    const storedFields = Array.from(
+      new Set(
+        [
+          'text',
+          schema.embedTextField,
+          schema.fullTextField,
+          'filename',
+          'chunkIndex',
+          'documentId',
+          'workspaceId',
+          'embeddingModel',
+          'embeddingDimensions',
+        ].filter((f): f is string => Boolean(f))
+      )
     );
+
+    const postSearch = (includeFields?: string[]) =>
+      fetch(
+        `https://${resolved.host}/namespaces/${encodeURIComponent(namespace)}/documents/search`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Api-Key': resolved.apiKey,
+            'X-Pinecone-Api-Version': PINECONE_API_VERSION,
+          },
+          body: JSON.stringify({
+            top_k: query.topK * 2,
+            score_by: scoreBy,
+            ...(includeFields && includeFields.length > 0
+              ? { include_fields: includeFields }
+              : {}),
+          }),
+        }
+      );
+
+    let res = await postSearch(storedFields);
+    // Integrated-embed document schemas configured to omit source text reject requesting the embed field
+    if (res.status === 400) {
+      const safeMetaFields = storedFields.filter(
+        (f) => f !== schema.embedTextField && f !== 'text'
+      );
+      const retryRes = await postSearch(
+        safeMetaFields.length > 0
+          ? safeMetaFields
+          : ['filename', 'chunkIndex', 'documentId', 'workspaceId']
+      );
+      if (retryRes.ok) {
+        res = retryRes;
+      }
+    }
 
     if (!res.ok) {
       const body = await res.text();
@@ -523,42 +571,54 @@ export class PineconeVectorStore implements VectorStorePort {
       }
     }
 
+    const mirrorChunks = this.bm25Mirror
+      ? await this.bm25Mirror.getWorkspaceChunks(query.workspaceId)
+      : [];
+    const mirrorById = new Map<string, StoredChunk>(mirrorChunks.map((c) => [c.id, c]));
+
     const pineconeChunks: StoredChunk[] = [];
     const vectorScores = new Map<string, number>();
 
     for (const match of rawMatches) {
       const rec = this.extractMatchRecord(match);
+      const chunkId = String(match.id ?? match._id ?? rec.id ?? rec._id ?? '');
+      if (!chunkId) continue;
+
+      const mirrored = mirrorById.get(chunkId);
       const embedField = resolved.schemaInfo?.embedTextField;
       const fullTextField = resolved.schemaInfo?.fullTextField;
       const text =
         (typeof rec.text === 'string' && rec.text) ||
         (embedField && typeof rec[embedField] === 'string' && String(rec[embedField])) ||
         (fullTextField && typeof rec[fullTextField] === 'string' && String(rec[fullTextField])) ||
+        mirrored?.text ||
         '';
       if (!text) continue;
 
-      const chunkId = String(match.id ?? match._id ?? rec._id ?? '');
-      if (!chunkId) continue;
-
       const chunk: StoredChunk = {
         id: chunkId,
-        workspaceId: String(rec.workspaceId ?? query.workspaceId),
-        documentId: String(rec.documentId ?? 'unknown'),
-        filename: String(rec.filename ?? 'unknown'),
-        chunkIndex: typeof rec.chunkIndex === 'number' ? rec.chunkIndex : 0,
+        workspaceId: String(rec.workspaceId ?? mirrored?.workspaceId ?? query.workspaceId),
+        documentId: String(rec.documentId ?? mirrored?.documentId ?? 'unknown'),
+        filename: String(rec.filename ?? mirrored?.filename ?? 'unknown'),
+        chunkIndex:
+          typeof rec.chunkIndex === 'number'
+            ? rec.chunkIndex
+            : (mirrored?.chunkIndex ?? 0),
         text,
         embedding: [],
-        embeddingModel: String(rec.embeddingModel ?? query.embeddingModel ?? 'pinecone'),
+        embeddingModel: String(
+          rec.embeddingModel ?? mirrored?.embeddingModel ?? query.embeddingModel ?? 'pinecone'
+        ),
         embeddingDimensions:
           typeof rec.embeddingDimensions === 'number'
             ? rec.embeddingDimensions
-            : (qVec?.length ?? resolved.dimension ?? 0),
+            : (mirrored?.embeddingDimensions ?? qVec?.length ?? resolved.dimension ?? 0),
       };
       pineconeChunks.push(chunk);
       vectorScores.set(chunk.id, Math.max(0, Number(match.score ?? match._score ?? 0)));
     }
 
-    if (query.mode === 'vector' || pineconeChunks.length === 0) {
+    if (query.mode === 'vector') {
       return pineconeChunks
         .map((chunk) => {
           const score = Number((vectorScores.get(chunk.id) ?? 0).toFixed(4));
@@ -568,14 +628,12 @@ export class PineconeVectorStore implements VectorStorePort {
         .slice(0, query.topK);
     }
 
-    const mirrorChunks = this.bm25Mirror
-      ? await this.bm25Mirror.getWorkspaceChunks(query.workspaceId)
-      : [];
     const mergedMap = new Map<string, StoredChunk>();
     for (const c of mirrorChunks) mergedMap.set(c.id, c);
     for (const c of pineconeChunks) mergedMap.set(c.id, c);
 
     const combinedChunks = Array.from(mergedMap.values());
+    if (combinedChunks.length === 0) return [];
     const bm25Scores = scoreBm25(query.queryText, combinedChunks);
     return fuseHybridRrf(
       combinedChunks,

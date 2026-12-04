@@ -4,6 +4,8 @@ export interface LLMToolCall {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
+  /** Opaque provider reasoning token (e.g. Gemini 3.x thoughtSignature) required on multi-turn tool replay. */
+  thoughtSignature?: string;
 }
 
 export interface LLMMessage {

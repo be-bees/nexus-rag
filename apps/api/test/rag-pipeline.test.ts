@@ -331,4 +331,197 @@ describe('Nexus RAG end-to-end API pipeline', () => {
 
     await app.close();
   });
+
+  it('sends include_fields on Pinecone 2026-07 documents/search and replays Gemini thoughtSignature across tool turns', async () => {
+    const { PineconeVectorStore } = await import(
+      '../src/infrastructure/vectorstores/pinecone-store.js'
+    );
+    const { LocalHybridVectorStore } = await import(
+      '../src/infrastructure/vectorstores/local-hybrid-store.js'
+    );
+    const { GeminiLLMAdapter } = await import('../src/infrastructure/llm/gemini-llm.js');
+
+    const originalFetch = globalThis.fetch;
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexus-rag-pinecone-gemini-'));
+    const capturedRequests: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    try {
+      let geminiTurn = 0;
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        capturedRequests.push({ url, body });
+
+        if (url.includes('/indexes/doc-schema-idx')) {
+          return new Response(
+            JSON.stringify({
+              name: 'doc-schema-idx',
+              host: 'doc-schema-idx.svc.pinecone.io',
+              dimension: 1536,
+              schema: {
+                fields: {
+                  text: { embed: { model: 'text-embedding-3-small' } },
+                },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        if (url.endsWith('/documents/search')) {
+          return new Response(
+            JSON.stringify({
+              matches: [
+                {
+                  _id: 'chunk-angular-1',
+                  _score: 0.91,
+                  text: 'Angular standalone components simplify module configuration.',
+                  filename: 'Angular.pdf',
+                  chunkIndex: 0,
+                  documentId: 'doc-ang',
+                  workspaceId: 'default',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        if (url.includes(':generateContent')) {
+          geminiTurn += 1;
+          if (geminiTurn === 1) {
+            return new Response(
+              JSON.stringify({
+                candidates: [
+                  {
+                    content: {
+                      parts: [
+                        {
+                          functionCall: {
+                            name: 'search_knowledge_base',
+                            args: { query: 'Angular standalone' },
+                          },
+                          thoughtSignature: 'sig-xyz-123',
+                        },
+                      ],
+                    },
+                  },
+                ],
+                usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [{ text: 'Angular uses standalone components [S1].' }],
+                  },
+                },
+              ],
+              usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 8, totalTokenCount: 28 },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        return new Response('Not found', { status: 404 });
+      }) as typeof fetch;
+
+      const mirror = new LocalHybridVectorStore(path.join(tmpDir, 'vectors.json'));
+      const pinecone = new PineconeVectorStore(mirror);
+      const hits = await pinecone.search(
+        {
+          workspaceId: 'default',
+          queryText: 'what is angular',
+          queryVector: new Array(1536).fill(0.01),
+          topK: 4,
+          mode: 'hybrid',
+          minScore: 0,
+        },
+        {
+          provider: 'pinecone',
+          pineconeIndexName: 'doc-schema-idx',
+          pineconeApiKey: 'pcsk_test_key',
+        }
+      );
+
+      expect(hits.length).toBe(1);
+      expect(hits[0].chunk.filename).toBe('Angular.pdf');
+      expect(hits[0].chunk.text).toContain('standalone components');
+
+      const searchReq = capturedRequests.find((r) => r.url.endsWith('/documents/search'));
+      expect(searchReq).toBeDefined();
+      expect(Array.isArray(searchReq!.body.include_fields)).toBe(true);
+      expect((searchReq!.body.include_fields as string[]).includes('text')).toBe(true);
+
+      const gemini = new GeminiLLMAdapter();
+      const tools = [
+        {
+          name: 'empty_args_tool',
+          description: 'No args tool',
+          inputSchema: { type: 'object', properties: {}, required: [] },
+        },
+        {
+          name: 'search_knowledge_base',
+          description: 'Search',
+          inputSchema: {
+            type: 'object',
+            properties: { query: { type: 'string' } },
+            required: ['query'],
+          },
+        },
+      ];
+      const turn1 = await gemini.generateWithTools(
+        [{ role: 'user', content: 'what is angular' }],
+        tools,
+        {
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          apiKey: 'AIzaTest',
+          temperature: 0.2,
+          maxTokens: 512,
+        }
+      );
+      expect(turn1.toolCalls[0].thoughtSignature).toBe('sig-xyz-123');
+
+      const turn2 = await gemini.generateWithTools(
+        [
+          { role: 'user', content: 'what is angular' },
+          { role: 'assistant', content: '', toolCalls: turn1.toolCalls },
+          {
+            role: 'tool',
+            toolName: 'search_knowledge_base',
+            toolCallId: turn1.toolCalls[0].id,
+            content: '[S1] Angular standalone components',
+          },
+        ],
+        tools,
+        {
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          apiKey: 'AIzaTest',
+          temperature: 0.2,
+          maxTokens: 512,
+        }
+      );
+      expect(turn2.content).toContain('Angular uses standalone components');
+
+      const geminiReq2 = capturedRequests.filter((r) => r.url.includes(':generateContent'))[1];
+      const decls = (
+        geminiReq2.body.tools as Array<{ functionDeclarations: Array<Record<string, unknown>> }>
+      )[0].functionDeclarations;
+      expect(decls[0].parameters).toBeUndefined();
+      const contents = geminiReq2.body.contents as Array<{
+        role: string;
+        parts: Array<Record<string, unknown>>;
+      }>;
+      const modelTurn = contents.find((c) => c.role === 'model');
+      expect(modelTurn?.parts[0].thoughtSignature).toBe('sig-xyz-123');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

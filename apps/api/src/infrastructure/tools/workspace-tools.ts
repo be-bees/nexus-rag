@@ -23,22 +23,32 @@ export function createBuiltInWorkspaceTools(deps: {
         'List all documents indexed in the current workspace with filenames, chunk counts, vector store, and dimensions.',
       inputSchema: {
         type: 'object',
-        properties: {},
+        properties: {
+          filenameFilter: {
+            type: 'string',
+            description: 'Optional case-insensitive substring to filter filenames.',
+          },
+        },
         required: [],
       },
     },
-    async execute(_args, ctx): Promise<ToolExecutionResult> {
+    async execute(args, ctx): Promise<ToolExecutionResult> {
       const docs = await deps.metadata.listDocuments(ctx.workspaceId);
-      if (docs.length === 0) {
-        return { outputText: 'Workspace has 0 indexed documents.' };
+      const filter =
+        typeof args.filenameFilter === 'string' ? args.filenameFilter.trim().toLowerCase() : '';
+      const filtered = filter
+        ? docs.filter((d) => d.filename.toLowerCase().includes(filter))
+        : docs;
+      if (filtered.length === 0) {
+        return { outputText: 'Workspace has 0 indexed documents matching the filter.' };
       }
-      const lines = docs.map(
+      const lines = filtered.map(
         (d) =>
           `- ${d.filename} (${d.chunkCount} chunks, store=${d.vectorStore}, dims=${d.embeddingDimensions}, created=${d.createdAt})`
       );
       return {
-        outputText: `Documents in workspace "${ctx.workspaceId}" (${docs.length}):\n${lines.join('\n')}`,
-        metadata: { count: docs.length },
+        outputText: `Documents in workspace "${ctx.workspaceId}" (${filtered.length}):\n${lines.join('\n')}`,
+        metadata: { count: filtered.length },
       };
     },
   };
@@ -184,7 +194,12 @@ export function createBuiltInWorkspaceTools(deps: {
       description: 'Inspect vector store count, dimensions, and cache hit/miss telemetry.',
       inputSchema: {
         type: 'object',
-        properties: {},
+        properties: {
+          includeCache: {
+            type: 'boolean',
+            description: 'Whether to include cache hit/miss telemetry (default true).',
+          },
+        },
         required: [],
       },
     },

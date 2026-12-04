@@ -11,8 +11,25 @@ import type {
 
 interface GeminiPart {
   text?: string;
+  thoughtSignature?: string;
+  thought_signature?: string;
   functionCall?: { name: string; args?: Record<string, unknown> };
   functionResponse?: { name: string; response: Record<string, unknown> };
+}
+
+function sanitizeGeminiParameters(
+  schema: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  if (!schema || typeof schema !== 'object') return undefined;
+  const props = schema.properties;
+  if (
+    schema.type === 'object' &&
+    (!props || typeof props !== 'object' || Object.keys(props as Record<string, unknown>).length === 0)
+  ) {
+    // Gemini rejects functionDeclarations with OBJECT type and empty properties: {}
+    return undefined;
+  }
+  return schema;
 }
 
 interface GeminiGenerateResponse {
@@ -59,7 +76,10 @@ function toGeminiContents(messages: LLMMessage[]): Array<{ role: string; parts: 
       const parts: GeminiPart[] = [];
       if (m.content) parts.push({ text: m.content });
       for (const tc of m.toolCalls ?? []) {
-        parts.push({ functionCall: { name: tc.name, args: tc.arguments } });
+        parts.push({
+          functionCall: { name: tc.name, args: tc.arguments },
+          ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
+        });
       }
       if (parts.length > 0) {
         out.push({ role: 'model', parts });
@@ -169,11 +189,14 @@ export class GeminiLLMAdapter implements LLMProviderPort {
         contents: toGeminiContents(messages),
         tools: [
           {
-            functionDeclarations: tools.map((t) => ({
-              name: t.name,
-              description: t.description,
-              parameters: t.inputSchema,
-            })),
+            functionDeclarations: tools.map((t) => {
+              const parameters = sanitizeGeminiParameters(t.inputSchema);
+              return {
+                name: t.name,
+                description: t.description,
+                ...(parameters ? { parameters } : {}),
+              };
+            }),
           },
         ],
         generationConfig: {
@@ -202,6 +225,9 @@ export class GeminiLLMAdapter implements LLMProviderPort {
         id: crypto.randomUUID(),
         name: p.functionCall!.name,
         arguments: p.functionCall!.args ?? {},
+        ...((p.thoughtSignature ?? p.thought_signature)
+          ? { thoughtSignature: p.thoughtSignature ?? p.thought_signature }
+          : {}),
       }));
 
     return {
