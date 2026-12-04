@@ -524,4 +524,163 @@ describe('Nexus RAG end-to-end API pipeline', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('recovers workspaces, DocumentRecords, and BM25 mirror chunks from Pinecone after server restart', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexus-rag-sync-'));
+    const env = loadAppEnv({
+      NODE_ENV: 'test',
+      DATA_DIR: tmpDir,
+      DEFAULT_EMBEDDING_PROVIDER: 'local-sparse',
+      DEFAULT_LLM_PROVIDER: 'groq',
+    });
+    const services = createDefaultServices(env);
+    services.llms.register({
+      id: 'groq',
+      async generate() {
+        return {
+          content: 'Angular signals enable fine-grained reactivity [S1].',
+          totalTokens: 25,
+          modelUsed: 'mock-groq',
+        };
+      },
+    });
+    const app = await buildApp(services);
+
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/indexes/nexus-rag-index-openai')) {
+          return new Response(
+            JSON.stringify({
+              name: 'nexus-rag-index-openai',
+              host: 'nexus-rag-index-openai.svc.pinecone.io',
+              dimension: 1536,
+              schema: {
+                fields: {
+                  text: { embed: { model: 'text-embedding-3-small' } },
+                },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.endsWith('/describe_index_stats')) {
+          return new Response(
+            JSON.stringify({
+              dimension: 1536,
+              namespaces: { default: { vectorCount: 1 } },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.endsWith('/namespaces?limit=100')) {
+          return new Response(JSON.stringify({ namespaces: [{ name: 'default' }] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/namespaces/default/documents/list')) {
+          return new Response(
+            JSON.stringify({
+              documents: [{ _id: 'chunk-ang-recover-0' }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.endsWith('/namespaces/default/documents/fetch')) {
+          return new Response(
+            JSON.stringify({
+              documents: {
+                'chunk-ang-recover-0': {
+                  _id: 'chunk-ang-recover-0',
+                  documentId: 'doc-ang-recovered',
+                  workspaceId: 'default',
+                  filename: 'Angular.pdf',
+                  chunkIndex: 0,
+                  text: 'Angular signals enable fine-grained reactivity in templates.',
+                  embeddingModel: 'text-embedding-3-small',
+                  embeddingDimensions: 1536,
+                },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.endsWith('/namespaces/default/documents/search')) {
+          return new Response(
+            JSON.stringify({
+              matches: [
+                {
+                  _id: 'chunk-ang-recover-0',
+                  _score: 0.93,
+                  text: 'Angular signals enable fine-grained reactivity in templates.',
+                  filename: 'Angular.pdf',
+                  chunkIndex: 0,
+                  documentId: 'doc-ang-recovered',
+                  workspaceId: 'default',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('Not found', { status: 404 });
+      }) as typeof fetch;
+
+      const syncRes = await app.inject({
+        method: 'POST',
+        url: '/api/workspaces/sync',
+        payload: {
+          knownWorkspaces: [{ id: 'ws-custom', name: 'Project X', profileId: 'general-docs' }],
+          activeWorkspaceId: 'default',
+          config: {
+            vectorStore: {
+              provider: 'pinecone',
+              pineconeIndexName: 'nexus-rag-index-openai',
+              pineconeApiKey: 'pcsk_test',
+            },
+          },
+        },
+      });
+      expect(syncRes.statusCode).toBe(200);
+      const syncBody = syncRes.json();
+      expect(syncBody.recoveredDocuments).toBe(1);
+      expect(
+        (syncBody.workspaces as Array<{ id: string }>).some((w) => w.id === 'ws-custom')
+      ).toBe(true);
+
+      const docsRes = await app.inject({
+        method: 'GET',
+        url: '/api/workspaces/default/documents',
+      });
+      expect(docsRes.statusCode).toBe(200);
+      expect(docsRes.json().documents[0].filename).toBe('Angular.pdf');
+
+      const queryRes = await app.inject({
+        method: 'POST',
+        url: '/api/query',
+        payload: {
+          workspaceId: 'default',
+          question: 'What do Angular signals do?',
+          config: {
+            vectorStore: {
+              provider: 'pinecone',
+              pineconeIndexName: 'nexus-rag-index-openai',
+              pineconeApiKey: 'pcsk_test',
+            },
+            retrieval: {
+              executionMode: 'fast',
+              enableVerifierAgent: false,
+            },
+          },
+        },
+      });
+      expect(queryRes.statusCode).toBe(200);
+      expect(queryRes.json().citations[0].filename).toBe('Angular.pdf');
+    } finally {
+      globalThis.fetch = originalFetch;
+      await app.close();
+    }
+  });
 });

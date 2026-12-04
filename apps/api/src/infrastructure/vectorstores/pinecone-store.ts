@@ -723,4 +723,248 @@ export class PineconeVectorStore implements VectorStorePort {
       details: `Pinecone namespace "${namespace}"${resolved.schemaInfo ? ' (2026-07 schema)' : ''}`,
     };
   }
+
+  async listNamespaces(config: VectorStoreConfig): Promise<string[]> {
+    const resolved = await this.resolveIndex(config);
+    const names = new Set<string>();
+
+    // 1. /describe_index_stats works across both standard vector & document-schema indexes
+    const statsRes = await fetch(`https://${resolved.host}/describe_index_stats`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Api-Key': resolved.apiKey,
+      },
+      body: JSON.stringify({}),
+    }).catch(() => undefined);
+    if (statsRes?.ok) {
+      const data = (await statsRes.json()) as PineconeStatsResponse;
+      for (const ns of Object.keys(data.namespaces ?? {})) {
+        if (ns.trim()) names.add(ns);
+      }
+    }
+
+    // 2. Also query 2026-07 /namespaces when empty or using a document schema
+    if (resolved.schemaInfo || names.size === 0) {
+      const nsRes = await fetch(`https://${resolved.host}/namespaces?limit=100`, {
+        headers: {
+          'Api-Key': resolved.apiKey,
+          'X-Pinecone-Api-Version': PINECONE_API_VERSION,
+        },
+      }).catch(() => undefined);
+      if (nsRes?.ok) {
+        const data = (await nsRes.json()) as {
+          namespaces?: Array<{ name?: string } | string>;
+        };
+        for (const item of data.namespaces ?? []) {
+          const nsName = typeof item === 'string' ? item : item?.name;
+          if (nsName?.trim()) names.add(nsName);
+        }
+      }
+    }
+
+    return Array.from(names);
+  }
+
+  /**
+   * Lists and fetches stored chunk records from a Pinecone namespace so document
+   * metadata and local BM25 mirrors can be reconstructed after container restarts.
+   */
+  async exportNamespaceChunks(
+    workspaceId: string,
+    config: VectorStoreConfig,
+    maxChunks = 5000
+  ): Promise<StoredChunk[]> {
+    const resolved = await this.resolveIndex(config);
+    const namespace = this.namespaceFor(workspaceId, config);
+    const chunks: StoredChunk[] = [];
+
+    if (resolved.schemaInfo) {
+      const schema = resolved.schemaInfo;
+      const ids: string[] = [];
+      let paginationToken: string | undefined;
+
+      do {
+        const res = await fetch(
+          `https://${resolved.host}/namespaces/${encodeURIComponent(namespace)}/documents/list`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Api-Key': resolved.apiKey,
+              'X-Pinecone-Api-Version': PINECONE_API_VERSION,
+            },
+            body: JSON.stringify({
+              limit: 100,
+              ...(paginationToken ? { pagination_token: paginationToken } : {}),
+            }),
+          }
+        );
+        if (!res.ok) break;
+        const data = (await res.json()) as {
+          documents?: Array<{ _id?: string; id?: string }>;
+          matches?: Array<{ _id?: string; id?: string }>;
+          vectors?: Array<{ id?: string; _id?: string }>;
+          ids?: string[];
+          pagination?: { next?: string };
+        };
+        const items = data.documents ?? data.matches ?? data.vectors ?? [];
+        for (const item of items) {
+          const id = item?._id ?? item?.id;
+          if (id) ids.push(id);
+        }
+        for (const id of data.ids ?? []) {
+          if (id) ids.push(id);
+        }
+        paginationToken = data.pagination?.next;
+      } while (paginationToken && ids.length < maxChunks);
+
+      const storedFields = Array.from(
+        new Set(
+          [
+            'text',
+            schema.embedTextField,
+            schema.fullTextField,
+            'filename',
+            'chunkIndex',
+            'documentId',
+            'workspaceId',
+            'embeddingModel',
+            'embeddingDimensions',
+          ].filter((f): f is string => Boolean(f))
+        )
+      );
+
+      for (let i = 0; i < ids.length; i += 100) {
+        const batchIds = ids.slice(i, i + 100);
+        const fetchDocs = (includeFields: string[]) =>
+          fetch(
+            `https://${resolved.host}/namespaces/${encodeURIComponent(namespace)}/documents/fetch`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Api-Key': resolved.apiKey,
+                'X-Pinecone-Api-Version': PINECONE_API_VERSION,
+              },
+              body: JSON.stringify({
+                ids: batchIds,
+                include_fields: includeFields,
+              }),
+            }
+          );
+
+        let fetchRes = await fetchDocs(storedFields);
+        if (fetchRes.status === 400) {
+          const safeMetaFields = storedFields.filter(
+            (f) => f !== schema.embedTextField && f !== 'text'
+          );
+          const retry = await fetchDocs(
+            safeMetaFields.length > 0
+              ? safeMetaFields
+              : ['filename', 'chunkIndex', 'documentId', 'workspaceId']
+          );
+          if (retry.ok) fetchRes = retry;
+        }
+        if (!fetchRes.ok) continue;
+
+        const data = (await fetchRes.json()) as {
+          documents?: Record<string, PineconeQueryMatch> | PineconeQueryMatch[];
+          records?: Record<string, PineconeQueryMatch>;
+          vectors?: Record<string, PineconeQueryMatch>;
+        };
+        const entries: Array<[string, PineconeQueryMatch]> = Array.isArray(data.documents)
+          ? data.documents.map((d) => [String(d._id ?? d.id ?? ''), d])
+          : Object.entries(data.documents ?? data.records ?? data.vectors ?? {});
+
+        for (const [keyId, raw] of entries) {
+          const rec = this.extractMatchRecord(raw);
+          const id = String(raw._id ?? raw.id ?? keyId ?? '');
+          if (!id) continue;
+          const text =
+            (typeof rec.text === 'string' && rec.text) ||
+            (schema.embedTextField &&
+              typeof rec[schema.embedTextField] === 'string' &&
+              String(rec[schema.embedTextField])) ||
+            (schema.fullTextField &&
+              typeof rec[schema.fullTextField] === 'string' &&
+              String(rec[schema.fullTextField])) ||
+            '';
+          chunks.push({
+            id,
+            workspaceId: String(rec.workspaceId ?? workspaceId),
+            documentId: String(rec.documentId ?? `${namespace}-${rec.filename ?? 'recovered'}`),
+            filename: String(rec.filename ?? 'recovered-document'),
+            chunkIndex: typeof rec.chunkIndex === 'number' ? rec.chunkIndex : chunks.length,
+            text,
+            embedding: [],
+            embeddingModel: String(rec.embeddingModel ?? 'pinecone'),
+            embeddingDimensions:
+              typeof rec.embeddingDimensions === 'number'
+                ? rec.embeddingDimensions
+                : (resolved.dimension ?? 0),
+          });
+        }
+      }
+    } else {
+      const ids: string[] = [];
+      let paginationToken: string | undefined;
+
+      do {
+        const params = new URLSearchParams({ namespace, limit: '100' });
+        if (paginationToken) params.set('pagination_token', paginationToken);
+        const res = await fetch(`https://${resolved.host}/vectors/list?${params.toString()}`, {
+          headers: { 'Api-Key': resolved.apiKey },
+        });
+        if (!res.ok) break;
+        const data = (await res.json()) as {
+          vectors?: Array<{ id?: string }>;
+          pagination?: { next?: string };
+        };
+        for (const v of data.vectors ?? []) {
+          if (v?.id) ids.push(v.id);
+        }
+        paginationToken = data.pagination?.next;
+      } while (paginationToken && ids.length < maxChunks);
+
+      for (let i = 0; i < ids.length; i += 50) {
+        const batchIds = ids.slice(i, i + 50);
+        const params = new URLSearchParams({ namespace });
+        for (const id of batchIds) params.append('ids', id);
+        const fetchRes = await fetch(`https://${resolved.host}/vectors/fetch?${params.toString()}`, {
+          headers: { 'Api-Key': resolved.apiKey },
+        });
+        if (!fetchRes.ok) continue;
+
+        const data = (await fetchRes.json()) as {
+          vectors?: Record<string, PineconeQueryMatch>;
+        };
+        for (const [keyId, raw] of Object.entries(data.vectors ?? {})) {
+          const rec = this.extractMatchRecord(raw);
+          const text = typeof rec.text === 'string' ? rec.text : '';
+          if (!text) continue;
+          chunks.push({
+            id: String(raw.id ?? keyId),
+            workspaceId: String(rec.workspaceId ?? workspaceId),
+            documentId: String(rec.documentId ?? `${namespace}-${rec.filename ?? 'recovered'}`),
+            filename: String(rec.filename ?? 'recovered-document'),
+            chunkIndex: typeof rec.chunkIndex === 'number' ? rec.chunkIndex : chunks.length,
+            text,
+            embedding: Array.isArray(raw.values) ? raw.values : [],
+            embeddingModel: String(rec.embeddingModel ?? 'pinecone'),
+            embeddingDimensions:
+              typeof rec.embeddingDimensions === 'number'
+                ? rec.embeddingDimensions
+                : (resolved.dimension ?? 0),
+          });
+        }
+      }
+    }
+
+    const hydrated = chunks.filter((c) => c.text.length > 0);
+    if (this.bm25Mirror && hydrated.length > 0) {
+      await this.bm25Mirror.upsert(hydrated).catch(() => undefined);
+    }
+    return chunks;
+  }
 }

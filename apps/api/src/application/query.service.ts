@@ -20,6 +20,7 @@ import { VectorStoreRegistry } from '../infrastructure/vectorstores/vector-store
 import { estimateCostUsd } from './cost-estimator.js';
 import { checkInputGuardrails, hasInlineCitations } from './guardrails.js';
 import { executeHybridSearch } from './retrieval-helper.js';
+import { syncWorkspacesFromPinecone } from './pinecone-sync.js';
 import { GroundingVerifierAgent } from './verifier-agent.js';
 
 /**
@@ -110,7 +111,20 @@ export class QueryService {
       };
     }
 
-    const workspace = await this.metadata.getWorkspace(request.workspaceId);
+    let workspace = await this.metadata.getWorkspace(request.workspaceId);
+    if (
+      (!workspace || workspace.documentCount === 0) &&
+      config.vectorStore.provider === 'pinecone' &&
+      config.vectorStore.pineconeApiKey?.trim()
+    ) {
+      await syncWorkspacesFromPinecone({
+        vectorStores: this.vectorStores,
+        metadata: this.metadata,
+        vectorStoreConfig: config.vectorStore,
+        targetWorkspaceId: request.workspaceId,
+      }).catch(() => undefined);
+      workspace = await this.metadata.getWorkspace(request.workspaceId);
+    }
     if (!workspace) {
       throw new Error(`Workspace "${request.workspaceId}" not found.`);
     }

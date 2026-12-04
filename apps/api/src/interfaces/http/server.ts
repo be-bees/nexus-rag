@@ -25,6 +25,7 @@ import {
 } from '@nexus-rag/shared';
 import { EvalService } from '../../application/eval.service.js';
 import { IngestService } from '../../application/ingest.service.js';
+import { syncWorkspacesFromPinecone } from '../../application/pinecone-sync.js';
 import { QueryService } from '../../application/query.service.js';
 import { BUILT_IN_SAMPLES } from '../../application/sample-datasets.js';
 import { buildDefaultPipelineConfig, resolveEffectiveConfig, type AppEnv } from '../../config/env.js';
@@ -144,6 +145,39 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
   await app.register(swaggerUi, {
     routePrefix: '/docs',
   });
+
+  // Automatically recover workspaces & document metadata from Pinecone when ephemeral local storage resets
+  const startupSyncPromise = (async () => {
+    if (env.NODE_ENV === 'test' || !env.PINECONE_API_KEY?.trim()) return;
+    try {
+      const existing = await services.metadata.listWorkspaces();
+      const totalDocs = existing.reduce((sum, w) => sum + w.documentCount, 0);
+      if (totalDocs > 0) return;
+
+      const indexes = await listPineconeIndexes(env.PINECONE_API_KEY).catch(() => []);
+      const targets = new Map<string, string | undefined>();
+      for (const idx of indexes) {
+        targets.set(idx.name, idx.host);
+      }
+      if (env.PINECONE_INDEX_NAME?.trim() && !targets.has(env.PINECONE_INDEX_NAME.trim())) {
+        targets.set(env.PINECONE_INDEX_NAME.trim(), env.PINECONE_HOST || undefined);
+      }
+      for (const [indexName, host] of targets.entries()) {
+        await syncWorkspacesFromPinecone({
+          vectorStores: services.vectorStores,
+          metadata: services.metadata,
+          vectorStoreConfig: {
+            provider: 'pinecone',
+            pineconeApiKey: env.PINECONE_API_KEY,
+            pineconeIndexName: indexName,
+            pineconeHost: host,
+          },
+        }).catch(() => undefined);
+      }
+    } catch {
+      // Never block server boot if Pinecone cloud lookup fails temporarily
+    }
+  })();
 
   // HTTP security headers (XSS, MIME-sniffing, clickjacking protection)
   app.addHook('onSend', async (req, reply, payload) => {
@@ -306,9 +340,63 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
   });
 
   // --- Workspaces & Documents ---
-  app.get('/api/workspaces', async () => ({
-    workspaces: await services.metadata.listWorkspaces(),
-  }));
+  app.get('/api/workspaces', async () => {
+    await startupSyncPromise;
+    return {
+      workspaces: await services.metadata.listWorkspaces(),
+    };
+  });
+
+  app.post('/api/workspaces/sync', async (req, reply) => {
+    await startupSyncPromise;
+    const body = z
+      .object({
+        knownWorkspaces: z
+          .array(
+            z.object({
+              id: z.string().min(1),
+              name: z.string().min(1).max(80),
+              profileId: z.string().min(1).default('general-docs'),
+            })
+          )
+          .optional(),
+        activeWorkspaceId: z.string().optional(),
+        config: RuntimePipelineConfigSchema.partial().optional(),
+      })
+      .safeParse(req.body ?? {});
+
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid sync payload', issues: body.error.issues });
+    }
+
+    for (const kw of body.data.knownWorkspaces ?? []) {
+      const existing = await services.metadata.getWorkspace(kw.id);
+      if (!existing) {
+        await services.metadata.saveWorkspace({
+          id: kw.id,
+          name: kw.name,
+          profileId: kw.profileId,
+          createdAt: new Date().toISOString(),
+          documentCount: 0,
+          chunkCount: 0,
+        });
+      }
+    }
+
+    const effective = resolveEffectiveConfig(env, body.data.config);
+    const syncRes = await syncWorkspacesFromPinecone({
+      vectorStores: services.vectorStores,
+      metadata: services.metadata,
+      vectorStoreConfig: effective.vectorStore,
+      targetWorkspaceId: body.data.activeWorkspaceId,
+    });
+
+    return {
+      workspaces: await services.metadata.listWorkspaces(),
+      recoveredDocuments: syncRes.recoveredDocuments,
+      namespacesChecked: syncRes.namespacesChecked,
+    };
+  });
 
   app.post('/api/workspaces', async (req, reply) => {
     const body = z
@@ -383,6 +471,7 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
   });
 
   app.get('/api/workspaces/:id/documents', async (req, reply) => {
+    await startupSyncPromise;
     const { id } = req.params as { id: string };
     const existing = await services.metadata.getWorkspace(id);
     if (!existing) return reply.code(404).send({ error: 'Workspace not found' });
@@ -391,12 +480,16 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
 
   app.delete('/api/workspaces/:id/documents/:docId', async (req, reply) => {
     const { id, docId } = req.params as { id: string; docId: string };
+    const { pineconeIndexName } = (req.query as { pineconeIndexName?: string }) ?? {};
     const doc = await services.metadata.getDocument(docId);
     if (!doc || doc.workspaceId !== id) {
       return reply.code(404).send({ error: 'Document not found' });
     }
     const effective = resolveEffectiveConfig(env, {
-      vectorStore: { provider: doc.vectorStore },
+      vectorStore: {
+        provider: doc.vectorStore,
+        ...(pineconeIndexName ? { pineconeIndexName } : {}),
+      },
     });
     await services.vectorStores
       .get(doc.vectorStore)

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   DocumentRecord,
   DomainProfile,
@@ -10,6 +10,7 @@ import type {
 import {
   apiClient,
   type CatalogResponse,
+  type ProviderProbeResult,
   type SampleDatasetSummary,
 } from './api/client';
 import { ChatPane, type UiChatTurn } from './components/ChatPane';
@@ -19,6 +20,8 @@ import { Sidebar } from './components/Sidebar';
 const CONFIG_STORAGE_KEY = 'nexus-rag:runtime-config:v2';
 const TURNS_STORAGE_KEY = 'nexus-rag:chat-turns:v1';
 const THEME_STORAGE_KEY = 'nexus-rag:theme:v1';
+const WORKSPACES_STORAGE_KEY = 'nexus-rag:workspaces:v1';
+const ACTIVE_WS_STORAGE_KEY = 'nexus-rag:active-workspace:v1';
 
 export const App: React.FC = () => {
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
@@ -53,6 +56,36 @@ export const App: React.FC = () => {
   const [isStreaming, setIsStreaming] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
+  const [probeResult, setProbeResult] = useState<ProviderProbeResult | null>(null);
+  const [probing, setProbing] = useState(false);
+  const probeSeqRef = useRef(0);
+
+  const runProbe = useCallback(async (wsId: string, cfg: RuntimePipelineConfig) => {
+    const seq = ++probeSeqRef.current;
+    setProbing(true);
+    try {
+      const res = await apiClient.probeProviders(wsId, cfg);
+      if (probeSeqRef.current === seq) {
+        setProbeResult(res);
+      }
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Probe request failed';
+      const fallback: ProviderProbeResult = {
+        llm: { ok: false, provider: cfg.llm.provider, latencyMs: 0, detail: msg },
+        embedding: { ok: false, provider: cfg.embedding.provider, latencyMs: 0, detail: msg },
+        vectorStore: { ok: false, provider: cfg.vectorStore.provider, latencyMs: 0, detail: msg },
+      };
+      if (probeSeqRef.current === seq) {
+        setProbeResult(fallback);
+      }
+      return fallback;
+    } finally {
+      if (probeSeqRef.current === seq) {
+        setProbing(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -86,9 +119,9 @@ export const App: React.FC = () => {
         ]);
         setCatalog(cat);
         setProfiles(profRes.profiles);
-        setWorkspaces(wsRes.workspaces);
         setSamples(sampleRes.samples);
 
+        let initialConfig = cat.defaultConfig;
         const saved = localStorage.getItem(CONFIG_STORAGE_KEY);
         if (saved) {
           try {
@@ -122,7 +155,7 @@ export const App: React.FC = () => {
               migratedLlmModel = providerLiveModels[0]!;
             }
 
-            const mergedConfig: RuntimePipelineConfig = {
+            initialConfig = {
               llm: {
                 ...cat.defaultConfig.llm,
                 ...parsed.llm,
@@ -140,16 +173,58 @@ export const App: React.FC = () => {
               chunking: { ...cat.defaultConfig.chunking, ...parsed.chunking },
               retrieval: { ...cat.defaultConfig.retrieval, ...parsed.retrieval },
             };
-            setConfig(mergedConfig);
-            localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(mergedConfig));
+            localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(initialConfig));
           } catch {
-            setConfig(cat.defaultConfig);
+            initialConfig = cat.defaultConfig;
           }
-        } else {
-          setConfig(cat.defaultConfig);
+        }
+        setConfig(initialConfig);
+
+        let savedWorkspaces: Array<{ id: string; name: string; profileId: string }> = [];
+        let preferredWsId = 'default';
+        try {
+          const rawWs = localStorage.getItem(WORKSPACES_STORAGE_KEY);
+          if (rawWs) {
+            const parsedWs = JSON.parse(rawWs) as Array<{ id: string; name: string; profileId: string }>;
+            if (Array.isArray(parsedWs)) savedWorkspaces = parsedWs;
+          }
+          preferredWsId = localStorage.getItem(ACTIVE_WS_STORAGE_KEY) || 'default';
+        } catch {
+          // Ignore malformed localStorage workspace snapshot
         }
 
-        const firstWs = wsRes.workspaces[0]?.id ?? 'default';
+        let finalWorkspaces = wsRes.workspaces;
+        if (
+          initialConfig.vectorStore.provider === 'pinecone' ||
+          cat.serverKeyAvailability.pinecone ||
+          savedWorkspaces.length > 0
+        ) {
+          try {
+            const syncRes = await apiClient.syncWorkspaces({
+              knownWorkspaces: savedWorkspaces.map((w) => ({
+                id: w.id,
+                name: w.name,
+                profileId: w.profileId || 'general-docs',
+              })),
+              activeWorkspaceId: preferredWsId,
+              config: initialConfig,
+            });
+            finalWorkspaces = syncRes.workspaces;
+            if (syncRes.recoveredDocuments > 0) {
+              setBannerNotice(
+                `Restored ${syncRes.recoveredDocuments} cloud document(s) from Pinecone.`
+              );
+            }
+          } catch {
+            // Keep initial server workspace list if sync fails
+          }
+        }
+
+        setWorkspaces(finalWorkspaces);
+        const firstWs =
+          finalWorkspaces.find((w) => w.id === preferredWsId)?.id ??
+          finalWorkspaces[0]?.id ??
+          'default';
         setActiveWorkspaceId(firstWs);
         await loadWorkspaceDocs(firstWs);
       } catch (err) {
@@ -175,6 +250,42 @@ export const App: React.FC = () => {
       // Ignore storage quota issues
     }
   }, [turnsByWorkspace]);
+
+  useEffect(() => {
+    if (workspaces.length === 0) return;
+    try {
+      localStorage.setItem(
+        WORKSPACES_STORAGE_KEY,
+        JSON.stringify(workspaces.map((w) => ({ id: w.id, name: w.name, profileId: w.profileId })))
+      );
+      localStorage.setItem(ACTIVE_WS_STORAGE_KEY, activeWorkspaceId);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [workspaces, activeWorkspaceId]);
+
+  useEffect(() => {
+    if (!config) return;
+    const timer = window.setTimeout(() => {
+      void runProbe(activeWorkspaceId, config);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeWorkspaceId,
+    config?.llm.provider,
+    config?.llm.model,
+    config?.llm.apiKey,
+    config?.llm.baseUrl,
+    config?.embedding.provider,
+    config?.embedding.model,
+    config?.embedding.apiKey,
+    config?.embedding.baseUrl,
+    config?.vectorStore.provider,
+    config?.vectorStore.pineconeIndexName,
+    config?.vectorStore.pineconeHost,
+    config?.vectorStore.pineconeApiKey,
+    runProbe,
+  ]);
 
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
   const activeProfileId = activeWorkspace?.profileId ?? 'general-docs';
@@ -252,7 +363,11 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteDocument = async (docId: string) => {
-    await apiClient.deleteDocument(activeWorkspaceId, docId);
+    await apiClient.deleteDocument(
+      activeWorkspaceId,
+      docId,
+      config?.vectorStore.pineconeIndexName
+    );
     await Promise.all([loadWorkspaceDocs(activeWorkspaceId), refreshWorkspaces()]);
   };
 
@@ -459,9 +574,12 @@ export const App: React.FC = () => {
           isStreaming={isStreaming}
           drawerOpen={drawerOpen}
           theme={theme}
+          probeResult={probeResult}
+          probing={probing}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           onOpenSidebarMobile={() => setSidebarMobileOpen(true)}
           onToggleDrawer={() => setDrawerOpen((v) => !v)}
+          onOpenEngine={() => setDrawerOpen(true)}
           onSendQuestion={handleSendQuestion}
           onSeedSample={handleSeedSample}
           onClearChat={handleClearChat}
@@ -479,6 +597,8 @@ export const App: React.FC = () => {
             telemetry={latestTelemetry}
             samples={samples}
             workspaceId={activeWorkspaceId}
+            probeResult={probeResult}
+            probing={probing}
             onCloseMobile={() => setDrawerOpen(false)}
             onChangeConfig={handleUpdateConfig}
             onResetConfig={() => handleUpdateConfig(catalog.defaultConfig)}
@@ -493,7 +613,7 @@ export const App: React.FC = () => {
                 return err instanceof Error ? err.message : 'Stats check failed';
               }
             }}
-            onProbeProviders={() => apiClient.probeProviders(activeWorkspaceId, config)}
+            onProbeProviders={() => runProbe(activeWorkspaceId, config)}
             onDiscoverModels={async (kind, provider, apiKey, baseUrl) => {
               const res = await apiClient.discoverModels(kind, provider, apiKey, baseUrl);
               if (res.models.length > 0 && kind === 'llm') {

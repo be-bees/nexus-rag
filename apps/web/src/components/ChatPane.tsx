@@ -7,11 +7,14 @@ import type {
 } from '@nexus-rag/shared';
 import {
   Activity,
+  AlertTriangle,
   Bot,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
   FilePlus2,
+  Loader2,
   Menu,
   Moon,
   Send,
@@ -21,10 +24,11 @@ import {
   Sun,
   Trash2,
   User,
+  XCircle,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { SampleDatasetSummary } from '../api/client';
+import type { ProviderProbeResult, SampleDatasetSummary } from '../api/client';
 
 export interface UiChatTurn {
   id: string;
@@ -46,9 +50,12 @@ interface ChatPaneProps {
   isStreaming: boolean;
   drawerOpen: boolean;
   theme: 'dark' | 'light';
+  probeResult: ProviderProbeResult | null;
+  probing: boolean;
   onToggleTheme: () => void;
   onOpenSidebarMobile: () => void;
   onToggleDrawer: () => void;
+  onOpenEngine: () => void;
   onSendQuestion: (question: string) => Promise<void>;
   onSeedSample: (sampleId: string) => Promise<void>;
   onClearChat: () => void;
@@ -67,9 +74,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   isStreaming,
   drawerOpen,
   theme,
+  probeResult,
+  probing,
   onToggleTheme,
   onOpenSidebarMobile,
   onToggleDrawer,
+  onOpenEngine,
   onSendQuestion,
   onSeedSample,
   onClearChat,
@@ -133,6 +143,42 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               <span>
                 Retrieval: <strong className="text-slate-800 dark:text-slate-200">{config.retrieval.mode}</strong> (k={config.retrieval.topK})
               </span>
+            </div>
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+              {probing ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  <Loader2 className="h-2.5 w-2.5 animate-spin text-indigo-500" />
+                  Checking stack...
+                </span>
+              ) : probeResult ? (
+                [
+                  { label: 'LLM', stage: probeResult.llm },
+                  { label: 'Embed', stage: probeResult.embedding },
+                  { label: 'Store', stage: probeResult.vectorStore },
+                ].map(({ label, stage }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={onOpenEngine}
+                    title={`${label} (${stage.provider}): ${stage.detail} (${stage.latencyMs}ms)`}
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium transition ${
+                      stage.ok
+                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-500/30 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300'
+                        : 'bg-rose-50 text-rose-700 ring-1 ring-rose-500/30 hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300'
+                    }`}
+                  >
+                    {stage.ok ? (
+                      <CheckCircle2 className="h-2.5 w-2.5" />
+                    ) : (
+                      <XCircle className="h-2.5 w-2.5" />
+                    )}
+                    <span>
+                      {label}: {stage.ok ? 'Ready' : 'Issue'}
+                    </span>
+                  </button>
+                ))
+              ) : null}
             </div>
           </div>
         </div>
@@ -401,6 +447,38 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           })
         )}
       </div>
+
+      {/* Auto-detected Stack Issue Warning */}
+      {probeResult &&
+        (!probeResult.llm.ok || !probeResult.embedding.ok || !probeResult.vectorStore.ok) && (
+          <div className="border-t border-amber-300/70 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-200 sm:px-5">
+            <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>
+                  {[
+                    !probeResult.llm.ok ? `LLM (${probeResult.llm.provider}): ${probeResult.llm.detail}` : null,
+                    !probeResult.embedding.ok
+                      ? `Embed (${probeResult.embedding.provider}): ${probeResult.embedding.detail}`
+                      : null,
+                    !probeResult.vectorStore.ok
+                      ? `Store (${probeResult.vectorStore.provider}): ${probeResult.vectorStore.detail}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenEngine}
+                className="shrink-0 rounded-md bg-amber-200/70 px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-300/70 dark:bg-amber-500/20 dark:text-amber-200 dark:hover:bg-amber-500/30"
+              >
+                Open Engine Config
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Prompt Composer */}
       <form

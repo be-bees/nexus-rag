@@ -30,6 +30,8 @@ interface EngineDrawerProps {
   telemetry?: TelemetryTrace;
   samples: SampleDatasetSummary[];
   workspaceId: string;
+  probeResult: ProviderProbeResult | null;
+  probing: boolean;
   onCloseMobile: () => void;
   onChangeConfig: (next: RuntimePipelineConfig) => void;
   onResetConfig: () => void;
@@ -77,6 +79,8 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
   config,
   telemetry,
   samples,
+  probeResult,
+  probing,
   onCloseMobile,
   onChangeConfig,
   onResetConfig,
@@ -95,8 +99,6 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
   );
   const [loadingIndexes, setLoadingIndexes] = useState(false);
   const [creatingIndex, setCreatingIndex] = useState(false);
-  const [probeResult, setProbeResult] = useState<ProviderProbeResult | null>(null);
-  const [probing, setProbing] = useState(false);
   const [fetchingLlmModels, setFetchingLlmModels] = useState(false);
   const [customLlmModelMode, setCustomLlmModelMode] = useState(false);
   const [liveModelNote, setLiveModelNote] = useState<string>('');
@@ -106,12 +108,7 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
   const [runningEval, setRunningEval] = useState(false);
 
   const handleProbe = async () => {
-    setProbing(true);
-    try {
-      setProbeResult(await onProbeProviders());
-    } finally {
-      setProbing(false);
-    }
+    await onProbeProviders();
   };
 
   const handleFetchLiveLlmModels = async () => {
@@ -246,7 +243,7 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                     className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-500/30 hover:bg-indigo-100 disabled:opacity-50 dark:bg-indigo-600/20 dark:text-indigo-300 dark:hover:bg-indigo-600/30"
                   >
                     <PlugZap className="h-3 w-3" />
-                    {probing ? 'Probing...' : 'Probe Active Stack'}
+                    {probing ? 'Probing...' : 'Re-probe Stack'}
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5 text-[10px]">

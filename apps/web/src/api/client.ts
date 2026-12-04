@@ -101,6 +101,19 @@ export const apiClient = {
       method: 'DELETE',
     }),
   listWorkspaces: () => requestJson<{ workspaces: Workspace[] }>('/api/workspaces'),
+  syncWorkspaces: (payload: {
+    knownWorkspaces?: Array<{ id: string; name: string; profileId: string }>;
+    activeWorkspaceId?: string;
+    config?: RuntimePipelineConfig;
+  }) =>
+    requestJson<{
+      workspaces: Workspace[];
+      recoveredDocuments: number;
+      namespacesChecked: string[];
+    }>('/api/workspaces/sync', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   createWorkspace: (name: string, profileId: string) =>
     requestJson<{ workspace: Workspace }>('/api/workspaces', {
       method: 'POST',
@@ -119,11 +132,15 @@ export const apiClient = {
     requestJson<{ documents: DocumentRecord[] }>(
       `/api/workspaces/${encodeURIComponent(workspaceId)}/documents`
     ),
-  deleteDocument: (workspaceId: string, docId: string) =>
-    requestJson<{ deleted: boolean }>(
-      `/api/workspaces/${encodeURIComponent(workspaceId)}/documents/${encodeURIComponent(docId)}`,
+  deleteDocument: (workspaceId: string, docId: string, pineconeIndexName?: string) => {
+    const q = pineconeIndexName
+      ? `?pineconeIndexName=${encodeURIComponent(pineconeIndexName)}`
+      : '';
+    return requestJson<{ deleted: boolean }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/documents/${encodeURIComponent(docId)}${q}`,
       { method: 'DELETE' }
-    ),
+    );
+  },
   getVectorStats: (workspaceId: string, config: RuntimePipelineConfig) =>
     requestJson<{
       stats: { provider: string; totalVectors: number; dimensions?: number; details?: string };
