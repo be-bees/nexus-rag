@@ -93,6 +93,12 @@ export const App: React.FC = () => {
         if (saved) {
           try {
             const parsed = JSON.parse(saved) as Partial<RuntimePipelineConfig>;
+            const savedEmbProvider = parsed.embedding?.provider;
+            const staleOpenAiEmb =
+              savedEmbProvider === 'openai-compat' &&
+              !parsed.embedding?.apiKey?.trim() &&
+              !cat.serverKeyAvailability.openai;
+
             const rawEmbModel = parsed.embedding?.model;
             const migratedEmbModel =
               rawEmbModel === 'text-embedding-004'
@@ -122,11 +128,13 @@ export const App: React.FC = () => {
                 ...parsed.llm,
                 model: migratedLlmModel,
               },
-              embedding: {
-                ...cat.defaultConfig.embedding,
-                ...parsed.embedding,
-                ...(migratedEmbModel ? { model: migratedEmbModel } : {}),
-              },
+              embedding: staleOpenAiEmb
+                ? cat.defaultConfig.embedding
+                : {
+                    ...cat.defaultConfig.embedding,
+                    ...parsed.embedding,
+                    ...(migratedEmbModel ? { model: migratedEmbModel } : {}),
+                  },
               vectorStore: { ...cat.defaultConfig.vectorStore, ...parsed.vectorStore },
               cache: { ...cat.defaultConfig.cache, ...parsed.cache },
               chunking: { ...cat.defaultConfig.chunking, ...parsed.chunking },

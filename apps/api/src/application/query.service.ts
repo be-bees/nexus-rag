@@ -115,6 +115,40 @@ export class QueryService {
       throw new Error(`Workspace "${request.workspaceId}" not found.`);
     }
 
+    if (workspace.documentCount === 0 && config.retrieval.strictGrounding) {
+      const emptyMsg =
+        'This workspace has 0 indexed documents yet. Upload a file, paste text, or click one of the 1-click sample cards first.';
+      if (onToken) onToken(emptyMsg);
+      steps.push({
+        step: 'empty_workspace_guard',
+        kind: 'guardrail',
+        detail: 'Abstained immediately: workspace has 0 documents.',
+        durationMs: 0,
+      });
+      return {
+        answer: emptyMsg,
+        citations: [],
+        telemetry: {
+          requestId,
+          totalMs: Math.round(performance.now() - totalStart),
+          retrievalMs: 0,
+          embeddingMs: 0,
+          llmMs: 0,
+          cacheHit: false,
+          llmProvider: config.llm.provider,
+          llmModel: config.llm.model,
+          embeddingProvider: config.embedding.provider,
+          embeddingModel: config.embedding.model,
+          vectorStore: config.vectorStore.provider,
+          retrievalMode: config.retrieval.mode,
+          retrievedCount: 0,
+          guardrailTriggered: true,
+          guardrailReason: 'Workspace has 0 indexed documents.',
+          steps,
+        },
+      };
+    }
+
     const profileId = request.profileId || workspace.profileId;
     const profile: DomainProfile | undefined = await this.metadata.getProfile(profileId);
     const activeSystemPrompt =

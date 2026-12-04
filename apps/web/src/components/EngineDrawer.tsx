@@ -628,30 +628,26 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                                 config.vectorStore.pineconeApiKey
                               );
                               setPineconeIndexes(found);
-                              const compatible = found.find((i) => !i.hasSchema);
-                              if (compatible) {
+                              const chosen = found.find((i) => !i.hasSchema) ?? found[0];
+                              if (chosen) {
                                 onChangeConfig({
                                   ...config,
                                   vectorStore: {
                                     ...config.vectorStore,
-                                    pineconeIndexName: compatible.name,
-                                    pineconeHost: compatible.host,
+                                    pineconeIndexName: chosen.name,
+                                    pineconeHost: chosen.host,
                                   },
-                                  ...(compatible.dimension
+                                  ...(chosen.dimension
                                     ? {
                                         embedding: {
                                           ...config.embedding,
-                                          dimensions: compatible.dimension,
+                                          dimensions: chosen.dimension,
                                         },
                                       }
                                     : {}),
                                 });
                                 setStoreStatusMsg(
-                                  `Found ${found.length} index(es). Selected "${compatible.name}" (${compatible.dimension ?? '?'}d).`
-                                );
-                              } else if (found.length > 0) {
-                                setStoreStatusMsg(
-                                  `Found ${found.length} Document-Schema index(es) which do not accept BYO vectors. Click "Create 768d Index" to create a Standard Vector Index.`
+                                  `Found ${found.length} index(es). Selected "${chosen.name}" (${chosen.dimension ?? '?'}d${chosen.hasSchema ? ' · 2026-07 schema' : ''}).`
                                 );
                               } else {
                                 setStoreStatusMsg(
@@ -767,7 +763,7 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                           });
                           setStoreStatusMsg(
                             selected.hasSchema
-                              ? `"${selected.name}" uses a Document Schema and is incompatible with BYO vectors. Click "Create 768d Index" instead.`
+                              ? `Selected "${selected.name}" (2026-07 Documents API · ${selected.dimension ?? '?'}d) and synced embedding Dims.`
                               : `Selected "${selected.name}" (${selected.dimension ?? '?'}d) and synced embedding Dims.`
                           );
                         }}
@@ -779,7 +775,7 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                         {pineconeIndexes.map((idx) => (
                           <option key={idx.name} value={idx.name}>
                             {idx.hasSchema
-                              ? `${idx.name} (document-schema — incompatible)`
+                              ? `${idx.name} (2026-07 schema · ${idx.dimension ?? '?'}d)`
                               : `${idx.name} (${idx.dimension ?? '?'}d · ${idx.metric ?? 'cosine'})`}
                           </option>
                         ))}
