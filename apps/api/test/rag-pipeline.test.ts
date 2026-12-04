@@ -71,13 +71,14 @@ describe('Nexus RAG end-to-end API pipeline', () => {
     expect(ingestRes.statusCode).toBe(201);
     expect(ingestRes.json().chunksCreated).toBeGreaterThan(0);
 
-    // First query -> hits LLM and returns citations
+    // First query -> hits LLM and returns citations (single-pass cache test)
     const query1 = await app.inject({
       method: 'POST',
       url: '/api/query',
       payload: {
         workspaceId: 'default',
         question: 'How does the system handle Pinecone persistence?',
+        config: { retrieval: { executionMode: 'fast', enableVerifierAgent: false } },
       },
     });
     expect(query1.statusCode).toBe(200);
@@ -94,6 +95,7 @@ describe('Nexus RAG end-to-end API pipeline', () => {
       payload: {
         workspaceId: 'default',
         question: 'How does the system handle Pinecone persistence?',
+        config: { retrieval: { executionMode: 'fast', enableVerifierAgent: false } },
       },
     });
     expect(query2.statusCode).toBe(200);
@@ -209,6 +211,123 @@ describe('Nexus RAG end-to-end API pipeline', () => {
     });
     expect(modelsRes.statusCode).toBe(200);
     expect(Array.isArray(modelsRes.json().models)).toBe(true);
+
+    await app.close();
+  });
+
+  it('executes multi-step agentic tool calling, verifier sub-agent audit, and MCP endpoints', async () => {
+    const env = loadAppEnv({
+      NODE_ENV: 'test',
+      DATA_DIR: tmpDir,
+      DEFAULT_EMBEDDING_PROVIDER: 'local-sparse',
+      DEFAULT_LLM_PROVIDER: 'groq',
+    });
+    const services = createDefaultServices(env);
+
+    let agentTurn = 0;
+    services.llms.register({
+      id: 'groq',
+      async generate(messages) {
+        // Verifier sub-agent call receives the draft answer and returns structured JSON audit
+        const sys = messages[0]?.content ?? '';
+        if (sys.includes('Factual Grounding Verifier Sub-Agent')) {
+          return {
+            content: JSON.stringify({
+              verified: false,
+              notes: 'Removed unsupported latency claim and kept grounded citation.',
+              revisedAnswer: 'Fastify serves the API and Pinecone persists cloud vectors [S1].',
+            }),
+            totalTokens: 45,
+            modelUsed: 'mock-verifier',
+          };
+        }
+        return { content: 'Fallback answer [S1].', totalTokens: 20, modelUsed: 'mock-groq' };
+      },
+      async generateWithTools(_messages, tools) {
+        agentTurn += 1;
+        expect(tools.some((t) => t.name === 'search_knowledge_base')).toBe(true);
+        if (agentTurn === 1) {
+          return {
+            content: '',
+            toolCalls: [{ id: 'tc-1', name: 'list_workspace_documents', arguments: {} }],
+            totalTokens: 30,
+            modelUsed: 'mock-agent',
+          };
+        }
+        if (agentTurn === 2) {
+          return {
+            content: '',
+            toolCalls: [
+              {
+                id: 'tc-2',
+                name: 'search_knowledge_base',
+                arguments: { query: 'Fastify Pinecone', topK: 3 },
+              },
+            ],
+            totalTokens: 40,
+            modelUsed: 'mock-agent',
+          };
+        }
+        return {
+          content: 'Fastify serves the API and Pinecone persists cloud vectors with 1ms latency [S1].',
+          toolCalls: [],
+          totalTokens: 50,
+          modelUsed: 'mock-agent',
+        };
+      },
+    });
+
+    const app = await buildApp(services);
+
+    await app.inject({
+      method: 'POST',
+      url: '/api/workspaces/default/seed-sample',
+      payload: { sampleId: 'clinical-brief' },
+    });
+
+    // MCP Tool discovery & invocation
+    const mcpList = await app.inject({ method: 'GET', url: '/api/mcp/tools' });
+    expect(mcpList.statusCode).toBe(200);
+    expect(mcpList.json().tools.length).toBeGreaterThanOrEqual(4);
+
+    const mcpCall = await app.inject({
+      method: 'POST',
+      url: '/api/mcp/call',
+      payload: {
+        workspaceId: 'default',
+        name: 'list_workspace_documents',
+        arguments: {},
+      },
+    });
+    expect(mcpCall.statusCode).toBe(200);
+    expect(mcpCall.json().content[0].text).toContain('clinical-rag-architecture.md');
+
+    // Agentic multi-step query + Verifier Sub-Agent
+    const queryRes = await app.inject({
+      method: 'POST',
+      url: '/api/query',
+      payload: {
+        workspaceId: 'default',
+        question: 'Explain the retrieval and vector setup.',
+        config: {
+          retrieval: {
+            executionMode: 'agentic',
+            enableVerifierAgent: true,
+            maxAgentSteps: 4,
+          },
+        },
+      },
+    });
+    expect(queryRes.statusCode).toBe(200);
+    const body = queryRes.json();
+    expect(body.answer).toBe('Fastify serves the API and Pinecone persists cloud vectors [S1].');
+    expect(body.citations.length).toBeGreaterThan(0);
+
+    const steps = body.telemetry.steps as Array<{ step: string; kind?: string }>;
+    expect(steps.some((s) => s.step === 'tool:list_workspace_documents' && s.kind === 'tool_call')).toBe(true);
+    expect(steps.some((s) => s.step === 'tool:search_knowledge_base' && s.kind === 'tool_call')).toBe(true);
+    expect(steps.some((s) => s.step === 'orchestrator_agent' && s.kind === 'agent')).toBe(true);
+    expect(steps.some((s) => s.step === 'verifier_subagent' && s.kind === 'agent')).toBe(true);
 
     await app.close();
   });

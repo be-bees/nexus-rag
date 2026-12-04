@@ -79,10 +79,16 @@ export const ChunkingConfigSchema = z.object({
 });
 export type ChunkingConfig = z.infer<typeof ChunkingConfigSchema>;
 
+export const ExecutionModeSchema = z.enum(['agentic', 'fast']);
+export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
+
 export const RetrievalConfigSchema = z.object({
   mode: RetrievalModeSchema.default('hybrid'),
   topK: z.number().int().min(1).max(20).default(6),
   minScore: z.number().min(0).max(1).default(0),
+  executionMode: ExecutionModeSchema.default('agentic'),
+  maxAgentSteps: z.number().int().min(1).max(8).default(4),
+  enableVerifierAgent: z.boolean().default(true),
   enableMultiStep: z.boolean().default(true),
   strictGrounding: z.boolean().default(true),
   enableInjectionGuard: z.boolean().default(true),
@@ -170,6 +176,9 @@ export const AgentStepTraceSchema = z.object({
   step: z.string(),
   detail: z.string(),
   durationMs: z.number().nonnegative(),
+  kind: z.enum(['guardrail', 'cache', 'tool_call', 'agent', 'retrieval', 'llm']).optional(),
+  toolName: z.string().optional(),
+  toolArgs: z.record(z.unknown()).optional(),
 });
 export type AgentStepTrace = z.infer<typeof AgentStepTraceSchema>;
 

@@ -849,6 +849,47 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
     }
   });
 
+  // --- MCP-Compatible Tool Discovery & Invocation ---
+  app.get('/api/mcp/tools', async () => ({
+    protocol: 'mcp-compatible-v1',
+    tools: services.queryService.getToolRegistry().listSpecs(),
+  }));
+
+  app.post('/api/mcp/call', async (req, reply) => {
+    const body = z
+      .object({
+        workspaceId: z.string().min(1).default('default'),
+        name: z.string().min(1),
+        arguments: z.record(z.unknown()).default({}),
+        config: RuntimePipelineConfigSchema.partial().optional(),
+      })
+      .safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid MCP tool call', issues: body.error.issues });
+    }
+    const effective = resolveEffectiveConfig(env, body.data.config);
+    try {
+      const result = await services.queryService.getToolRegistry().execute(
+        body.data.name,
+        body.data.arguments,
+        {
+          workspaceId: body.data.workspaceId,
+          config: effective,
+          citedHits: new Map(),
+          metrics: { embeddingMs: 0, retrievalMs: 0 },
+        }
+      );
+      return {
+        content: [{ type: 'text', text: result.outputText }],
+        metadata: result.metadata ?? {},
+      };
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'MCP tool execution failed',
+      });
+    }
+  });
+
   // --- Single-URL Production Static Serving ---
   if (env.SERVE_STATIC) {
     const __dirname = path.dirname(fileURLToPath(import.meta.url));

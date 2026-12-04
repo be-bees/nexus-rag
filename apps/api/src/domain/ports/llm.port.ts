@@ -1,8 +1,23 @@
 import type { LLMConfig, LLMProviderId } from '@nexus-rag/shared';
 
+export interface LLMToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
 export interface LLMMessage {
-  role: 'system' | 'user' | 'assistant';
+  role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  toolCalls?: LLMToolCall[];
+  toolCallId?: string;
+  toolName?: string;
+}
+
+export interface LLMToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
 }
 
 export interface LLMGenerationResult {
@@ -13,6 +28,10 @@ export interface LLMGenerationResult {
   modelUsed: string;
 }
 
+export interface LLMToolTurnResult extends LLMGenerationResult {
+  toolCalls: LLMToolCall[];
+}
+
 export interface LLMProviderPort {
   readonly id: LLMProviderId;
   generate(
@@ -20,4 +39,9 @@ export interface LLMProviderPort {
     config: LLMConfig,
     onToken?: (chunk: string) => void
   ): Promise<LLMGenerationResult>;
+  generateWithTools?(
+    messages: LLMMessage[],
+    tools: LLMToolSpec[],
+    config: LLMConfig
+  ): Promise<LLMToolTurnResult>;
 }
