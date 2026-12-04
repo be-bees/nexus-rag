@@ -628,26 +628,30 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                                 config.vectorStore.pineconeApiKey
                               );
                               setPineconeIndexes(found);
-                              if (found.length > 0) {
-                                const first = found[0]!;
+                              const compatible = found.find((i) => !i.hasSchema);
+                              if (compatible) {
                                 onChangeConfig({
                                   ...config,
                                   vectorStore: {
                                     ...config.vectorStore,
-                                    pineconeIndexName: first.name,
-                                    pineconeHost: first.host,
+                                    pineconeIndexName: compatible.name,
+                                    pineconeHost: compatible.host,
                                   },
-                                  ...(first.dimension
+                                  ...(compatible.dimension
                                     ? {
                                         embedding: {
                                           ...config.embedding,
-                                          dimensions: first.dimension,
+                                          dimensions: compatible.dimension,
                                         },
                                       }
                                     : {}),
                                 });
                                 setStoreStatusMsg(
-                                  `Found ${found.length} index(es). Selected "${first.name}" (${first.dimension ?? '?'}d).`
+                                  `Found ${found.length} index(es). Selected "${compatible.name}" (${compatible.dimension ?? '?'}d).`
+                                );
+                              } else if (found.length > 0) {
+                                setStoreStatusMsg(
+                                  `Found ${found.length} Document-Schema index(es) which do not accept BYO vectors. Click "Create 768d Index" to create a Standard Vector Index.`
                                 );
                               } else {
                                 setStoreStatusMsg(
@@ -673,9 +677,15 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                             setCreatingIndex(true);
                             setStoreStatusMsg('');
                             try {
+                              const currentName = config.vectorStore.pineconeIndexName?.trim();
+                              const existingNames = new Set(pineconeIndexes.map((i) => i.name));
                               const targetName =
-                                config.vectorStore.pineconeIndexName?.trim() || 'nexus-rag';
-                              const targetDim = config.embedding.dimensions ?? 768;
+                                currentName && !existingNames.has(currentName)
+                                  ? currentName
+                                  : !existingNames.has('nexus-rag-768')
+                                    ? 'nexus-rag-768'
+                                    : `nexus-rag-${Date.now().toString(36).slice(-4)}`;
+                              const targetDim = 768;
                               const created = await onCreatePineconeIndex(
                                 targetName,
                                 targetDim,
@@ -685,6 +695,9 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                                 created,
                                 ...prev.filter((i) => i.name !== created.name),
                               ]);
+                              const shouldUseGemini =
+                                catalog.serverKeyAvailability.gemini ||
+                                config.embedding.provider === 'gemini';
                               onChangeConfig({
                                 ...config,
                                 vectorStore: {
@@ -692,13 +705,22 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                                   pineconeIndexName: created.name,
                                   pineconeHost: created.host || undefined,
                                 },
-                                embedding: {
-                                  ...config.embedding,
-                                  dimensions: created.dimension ?? targetDim,
-                                },
+                                embedding: shouldUseGemini
+                                  ? {
+                                      ...config.embedding,
+                                      provider: 'gemini',
+                                      model: 'gemini-embedding-001',
+                                      dimensions: created.dimension ?? targetDim,
+                                    }
+                                  : {
+                                      ...config.embedding,
+                                      provider: 'local-sparse',
+                                      model: 'local-hash-tfidf-512',
+                                      dimensions: created.dimension ?? targetDim,
+                                    },
                               });
                               setStoreStatusMsg(
-                                `Created serverless index "${created.name}" (${created.dimension ?? targetDim}d) and synced embedding Dims.`
+                                `Created standard vector index "${created.name}" (${created.dimension ?? targetDim}d) and synced embedding config.`
                               );
                             } catch (err) {
                               setStoreStatusMsg(
@@ -744,7 +766,9 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                               : {}),
                           });
                           setStoreStatusMsg(
-                            `Selected "${selected.name}" (${selected.dimension ?? '?'}d) and synced embedding Dims.`
+                            selected.hasSchema
+                              ? `"${selected.name}" uses a Document Schema and is incompatible with BYO vectors. Click "Create 768d Index" instead.`
+                              : `Selected "${selected.name}" (${selected.dimension ?? '?'}d) and synced embedding Dims.`
                           );
                         }}
                         className={inputCls}
@@ -754,7 +778,9 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                         </option>
                         {pineconeIndexes.map((idx) => (
                           <option key={idx.name} value={idx.name}>
-                            {idx.name} ({idx.dimension ?? '?'}d · {idx.metric ?? 'cosine'})
+                            {idx.hasSchema
+                              ? `${idx.name} (document-schema — incompatible)`
+                              : `${idx.name} (${idx.dimension ?? '?'}d · ${idx.metric ?? 'cosine'})`}
                           </option>
                         ))}
                       </select>

@@ -250,10 +250,12 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
         }
       }
       if (discovered.pinecone.length > 0) {
-        const currentIdx = discovered.pinecone.find(
+        const standardIndexes = discovered.pinecone.filter((i) => !i.hasSchema);
+        const pool = standardIndexes.length > 0 ? standardIndexes : discovered.pinecone;
+        const currentIdx = pool.find(
           (i) => i.name === defaultConfig.vectorStore.pineconeIndexName
         );
-        const chosen = currentIdx ?? discovered.pinecone[0]!;
+        const chosen = currentIdx ?? pool[0]!;
         defaultConfig.vectorStore.pineconeIndexName = chosen.name;
         defaultConfig.vectorStore.pineconeHost = chosen.host;
       }

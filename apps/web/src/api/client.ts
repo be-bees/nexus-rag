@@ -51,6 +51,7 @@ export interface PineconeIndexSummary {
   host: string;
   dimension?: number;
   metric?: string;
+  hasSchema?: boolean;
 }
 
 export interface CatalogResponse {

@@ -14,6 +14,7 @@ interface PineconeIndexDescribeResponse {
   host?: string;
   dimension?: number;
   metric?: string;
+  schema?: unknown;
 }
 
 interface PineconeIndexListResponse {
@@ -25,6 +26,7 @@ export interface PineconeIndexSummary {
   host: string;
   dimension?: number;
   metric?: string;
+  hasSchema?: boolean;
 }
 
 export async function listPineconeIndexes(apiKey: string): Promise<PineconeIndexSummary[]> {
@@ -48,6 +50,7 @@ export async function listPineconeIndexes(apiKey: string): Promise<PineconeIndex
       host: i.host,
       dimension: i.dimension,
       metric: i.metric,
+      hasSchema: Boolean(i.schema) || i.dimension === undefined,
     }));
 }
 
@@ -167,6 +170,11 @@ export class PineconeVectorStore implements VectorStorePort {
     }
 
     const data = (await res.json()) as PineconeIndexDescribeResponse;
+    if (data.schema || data.dimension === undefined) {
+      throw new Error(
+        `Pinecone index "${indexName}" uses a Document Schema (Pinecone 2026-07 Documents API), which does not accept BYO embeddings. Enter a fresh index name (e.g. "nexus-rag") and click "Create 768d Index" in the Engine drawer to create a Standard Vector Index.`
+      );
+    }
     if (!data.host) {
       throw new Error(`Pinecone index "${indexName}" did not return a host endpoint.`);
     }
