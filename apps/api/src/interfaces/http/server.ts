@@ -41,6 +41,11 @@ import {
 } from '../../infrastructure/llm/model-discovery.js';
 import { JsonMetadataStore } from '../../infrastructure/metadata/json-metadata-store.js';
 import { ParserRegistry } from '../../infrastructure/parsers/parser-registry.js';
+import {
+  createPineconeServerlessIndex,
+  listPineconeIndexes,
+  type PineconeIndexSummary,
+} from '../../infrastructure/vectorstores/pinecone-store.js';
 import { VectorStoreRegistry } from '../../infrastructure/vectorstores/vector-store-registry.js';
 
 export interface AppServices {
@@ -104,6 +109,7 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
             redact: [
               'req.headers.authorization',
               'req.body.apiKey',
+              'req.body.pineconeApiKey',
               'req.body.config.llm.apiKey',
               'req.body.config.embedding.apiKey',
               'req.body.config.vectorStore.pineconeApiKey',
@@ -171,26 +177,32 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
       ...p,
       suggestedModels: [...p.suggestedModels],
     }));
+    let pineconeIndexes: PineconeIndexSummary[] = [];
 
     if (env.NODE_ENV !== 'test') {
-      const cacheKey = 'catalog:live-models:v1';
+      const cacheKey = 'catalog:live-models:v2';
       let discovered = await services.cache.get<{
         groq: string[];
         gemini: string[];
         geminiEmb: string[];
         openai: string[];
+        pinecone: PineconeIndexSummary[];
       }>(cacheKey);
 
       if (!discovered) {
-        const [groq, gemini, geminiEmb, openai] = await Promise.all([
+        const [groq, gemini, geminiEmb, openai, pinecone] = await Promise.all([
           discoverLlmModels('groq', env.GROQ_API_KEY, env.GROQ_BASE_URL),
           discoverLlmModels('gemini', env.GEMINI_API_KEY, env.GEMINI_BASE_URL),
           discoverEmbeddingModels('gemini', env.GEMINI_API_KEY, env.GEMINI_BASE_URL),
           discoverLlmModels('openai-compat', env.OPENAI_API_KEY, env.OPENAI_BASE_URL),
+          env.PINECONE_API_KEY?.trim()
+            ? listPineconeIndexes(env.PINECONE_API_KEY).catch(() => [])
+            : Promise.resolve([]),
         ]);
-        discovered = { groq, gemini, geminiEmb, openai };
+        discovered = { groq, gemini, geminiEmb, openai, pinecone };
         await services.cache.set(cacheKey, discovered, 300);
       }
+      pineconeIndexes = discovered.pinecone;
 
       llmProviders = llmProviders.map((p) => {
         if (p.id === 'groq' && discovered.groq.length > 0) {
@@ -237,6 +249,14 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
           defaultConfig.embedding.model = 'local-hash-tfidf-512';
         }
       }
+      if (discovered.pinecone.length > 0) {
+        const currentIdx = discovered.pinecone.find(
+          (i) => i.name === defaultConfig.vectorStore.pineconeIndexName
+        );
+        const chosen = currentIdx ?? discovered.pinecone[0]!;
+        defaultConfig.vectorStore.pineconeIndexName = chosen.name;
+        defaultConfig.vectorStore.pineconeHost = chosen.host;
+      }
     }
 
     return {
@@ -245,6 +265,7 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
       vectorStores: VECTOR_STORE_CATALOG,
       chunkingStrategies: CHUNKING_STRATEGY_CATALOG,
       retrievalModes: RETRIEVAL_MODE_CATALOG,
+      pineconeIndexes,
       defaultConfig,
       serverKeyAvailability: {
         groq: Boolean(env.GROQ_API_KEY?.trim()),
@@ -765,6 +786,65 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
       effective.embedding.baseUrl
     );
     return { provider: embId, kind: 'embedding', models };
+  });
+
+  // --- Pinecone Index Discovery & Creation ---
+  app.post('/api/providers/pinecone/indexes', async (req, reply) => {
+    const body = z
+      .object({
+        pineconeApiKey: z.string().optional(),
+      })
+      .safeParse(req.body ?? {});
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid request', issues: body.error.issues });
+    }
+    const apiKey = body.data.pineconeApiKey?.trim() || env.PINECONE_API_KEY?.trim();
+    if (!apiKey) {
+      return reply.code(400).send({ error: 'Missing Pinecone API key.' });
+    }
+    try {
+      const indexes = await listPineconeIndexes(apiKey);
+      return { indexes };
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Failed to list Pinecone indexes',
+      });
+    }
+  });
+
+  app.post('/api/providers/pinecone/create-index', async (req, reply) => {
+    const body = z
+      .object({
+        pineconeApiKey: z.string().optional(),
+        name: z
+          .string()
+          .min(1)
+          .max(45)
+          .regex(/^[a-z0-9-]+$/, 'Index name must be lowercase alphanumeric and hyphens only')
+          .default('nexus-rag'),
+        dimension: z.number().int().min(1).max(20000).default(768),
+      })
+      .safeParse(req.body ?? {});
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid index creation request', issues: body.error.issues });
+    }
+    const apiKey = body.data.pineconeApiKey?.trim() || env.PINECONE_API_KEY?.trim();
+    if (!apiKey) {
+      return reply.code(400).send({ error: 'Missing Pinecone API key.' });
+    }
+    try {
+      const created = await createPineconeServerlessIndex(
+        apiKey,
+        body.data.name,
+        body.data.dimension
+      );
+      await services.cache.deleteByPrefix('catalog:live-models:');
+      return reply.code(201).send({ index: created });
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Failed to create Pinecone index',
+      });
+    }
   });
 
   // --- Single-URL Production Static Serving ---

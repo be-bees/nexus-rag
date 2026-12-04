@@ -502,6 +502,14 @@ export const App: React.FC = () => {
               }
               return res.models;
             }}
+            onFetchPineconeIndexes={async (apiKey) => {
+              const res = await apiClient.listPineconeIndexes(apiKey);
+              return res.indexes;
+            }}
+            onCreatePineconeIndex={async (name, dimension, apiKey) => {
+              const res = await apiClient.createPineconeIndex(name, dimension, apiKey);
+              return res.index;
+            }}
             onRunEval={(cases: EvalCase[]) =>
               apiClient.runEval(activeWorkspaceId, activeProfileId, cases, config)
             }

@@ -10,9 +10,81 @@ import { LocalHybridVectorStore } from './local-hybrid-store.js';
 import { fuseHybridRrf, scoreBm25 } from './scoring.js';
 
 interface PineconeIndexDescribeResponse {
+  name?: string;
   host?: string;
   dimension?: number;
   metric?: string;
+}
+
+interface PineconeIndexListResponse {
+  indexes?: PineconeIndexDescribeResponse[];
+}
+
+export interface PineconeIndexSummary {
+  name: string;
+  host: string;
+  dimension?: number;
+  metric?: string;
+}
+
+export async function listPineconeIndexes(apiKey: string): Promise<PineconeIndexSummary[]> {
+  const key = apiKey.trim();
+  if (!key) return [];
+  const res = await fetch('https://api.pinecone.io/indexes', {
+    headers: { 'Api-Key': key },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Pinecone list indexes error (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const data = (await res.json()) as PineconeIndexListResponse;
+  return (data.indexes ?? [])
+    .filter((i): i is Required<Pick<PineconeIndexDescribeResponse, 'name' | 'host'>> & PineconeIndexDescribeResponse =>
+      Boolean(i.name && i.host)
+    )
+    .map((i) => ({
+      name: i.name,
+      host: i.host,
+      dimension: i.dimension,
+      metric: i.metric,
+    }));
+}
+
+export async function createPineconeServerlessIndex(
+  apiKey: string,
+  name: string,
+  dimension: number
+): Promise<PineconeIndexSummary> {
+  const res = await fetch('https://api.pinecone.io/indexes', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Api-Key': apiKey.trim(),
+    },
+    body: JSON.stringify({
+      name: name.trim(),
+      dimension,
+      metric: 'cosine',
+      spec: {
+        serverless: {
+          cloud: 'aws',
+          region: 'us-east-1',
+        },
+      },
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Failed to create Pinecone index "${name}" (${res.status}): ${body.slice(0, 350)}`);
+  }
+  const data = (await res.json()) as PineconeIndexDescribeResponse;
+  return {
+    name: data.name ?? name.trim(),
+    host: data.host ?? '',
+    dimension: data.dimension ?? dimension,
+    metric: data.metric ?? 'cosine',
+  };
 }
 
 interface PineconeQueryMatch {
@@ -83,6 +155,14 @@ export class PineconeVectorStore implements VectorStorePort {
     });
     if (!res.ok) {
       const body = await res.text();
+      if (res.status === 404) {
+        const available = await listPineconeIndexes(apiKey).catch(() => []);
+        const hint =
+          available.length > 0
+            ? `Available indexes on your key: ${available.map((i) => `${i.name} (${i.dimension ?? '?'}d)`).join(', ')}.`
+            : 'No indexes exist yet on your Pinecone key — click "Fetch Indexes" or "Create Index" in the Engine drawer.';
+        throw new Error(`Pinecone index "${indexName}" not found (404). ${hint}`);
+      }
       throw new Error(`Failed to resolve Pinecone index "${indexName}" (${res.status}): ${body.slice(0, 300)}`);
     }
 

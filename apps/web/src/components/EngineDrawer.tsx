@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type {
   CatalogResponse,
+  PineconeIndexSummary,
   ProviderProbeResult,
   SampleDatasetSummary,
 } from '../api/client';
@@ -41,6 +42,12 @@ interface EngineDrawerProps {
     apiKey?: string,
     baseUrl?: string
   ) => Promise<string[]>;
+  onFetchPineconeIndexes: (apiKey?: string) => Promise<PineconeIndexSummary[]>;
+  onCreatePineconeIndex: (
+    name: string,
+    dimension: number,
+    apiKey?: string
+  ) => Promise<PineconeIndexSummary>;
   onRunEval: (cases: EvalCase[]) => Promise<EvalSummary>;
 }
 
@@ -77,10 +84,17 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
   onCheckStoreStats,
   onProbeProviders,
   onDiscoverModels,
+  onFetchPineconeIndexes,
+  onCreatePineconeIndex,
   onRunEval,
 }) => {
   const [tab, setTab] = useState<DrawerTab>('config');
   const [storeStatusMsg, setStoreStatusMsg] = useState<string>('');
+  const [pineconeIndexes, setPineconeIndexes] = useState<PineconeIndexSummary[]>(
+    catalog.pineconeIndexes ?? []
+  );
+  const [loadingIndexes, setLoadingIndexes] = useState(false);
+  const [creatingIndex, setCreatingIndex] = useState(false);
   const [probeResult, setProbeResult] = useState<ProviderProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
   const [fetchingLlmModels, setFetchingLlmModels] = useState(false);
@@ -598,6 +612,154 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
 
                 {config.vectorStore.provider === 'pinecone' && (
                   <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Pinecone Indexes ({pineconeIndexes.length})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={loadingIndexes}
+                          onClick={async () => {
+                            setLoadingIndexes(true);
+                            setStoreStatusMsg('');
+                            try {
+                              const found = await onFetchPineconeIndexes(
+                                config.vectorStore.pineconeApiKey
+                              );
+                              setPineconeIndexes(found);
+                              if (found.length > 0) {
+                                const first = found[0]!;
+                                onChangeConfig({
+                                  ...config,
+                                  vectorStore: {
+                                    ...config.vectorStore,
+                                    pineconeIndexName: first.name,
+                                    pineconeHost: first.host,
+                                  },
+                                  ...(first.dimension
+                                    ? {
+                                        embedding: {
+                                          ...config.embedding,
+                                          dimensions: first.dimension,
+                                        },
+                                      }
+                                    : {}),
+                                });
+                                setStoreStatusMsg(
+                                  `Found ${found.length} index(es). Selected "${first.name}" (${first.dimension ?? '?'}d).`
+                                );
+                              } else {
+                                setStoreStatusMsg(
+                                  'No indexes exist in your Pinecone account yet. Click "Create 768d Index" below.'
+                                );
+                              }
+                            } catch (err) {
+                              setStoreStatusMsg(
+                                err instanceof Error ? err.message : 'Failed to fetch indexes'
+                              );
+                            } finally {
+                              setLoadingIndexes(false);
+                            }
+                          }}
+                          className="text-[11px] font-medium text-indigo-600 hover:text-indigo-500 disabled:opacity-50 dark:text-indigo-400"
+                        >
+                          {loadingIndexes ? 'Fetching...' : 'Fetch Indexes'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={creatingIndex}
+                          onClick={async () => {
+                            setCreatingIndex(true);
+                            setStoreStatusMsg('');
+                            try {
+                              const targetName =
+                                config.vectorStore.pineconeIndexName?.trim() || 'nexus-rag';
+                              const targetDim = config.embedding.dimensions ?? 768;
+                              const created = await onCreatePineconeIndex(
+                                targetName,
+                                targetDim,
+                                config.vectorStore.pineconeApiKey
+                              );
+                              setPineconeIndexes((prev) => [
+                                created,
+                                ...prev.filter((i) => i.name !== created.name),
+                              ]);
+                              onChangeConfig({
+                                ...config,
+                                vectorStore: {
+                                  ...config.vectorStore,
+                                  pineconeIndexName: created.name,
+                                  pineconeHost: created.host || undefined,
+                                },
+                                embedding: {
+                                  ...config.embedding,
+                                  dimensions: created.dimension ?? targetDim,
+                                },
+                              });
+                              setStoreStatusMsg(
+                                `Created serverless index "${created.name}" (${created.dimension ?? targetDim}d) and synced embedding Dims.`
+                              );
+                            } catch (err) {
+                              setStoreStatusMsg(
+                                err instanceof Error ? err.message : 'Index creation failed'
+                              );
+                            } finally {
+                              setCreatingIndex(false);
+                            }
+                          }}
+                          className="text-[11px] font-medium text-emerald-600 hover:text-emerald-500 disabled:opacity-50 dark:text-emerald-400"
+                        >
+                          {creatingIndex ? 'Creating...' : 'Create 768d Index'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {pineconeIndexes.length > 0 && (
+                      <select
+                        value={
+                          pineconeIndexes.some(
+                            (i) => i.name === config.vectorStore.pineconeIndexName
+                          )
+                            ? config.vectorStore.pineconeIndexName
+                            : ''
+                        }
+                        onChange={(e) => {
+                          const selected = pineconeIndexes.find((i) => i.name === e.target.value);
+                          if (!selected) return;
+                          onChangeConfig({
+                            ...config,
+                            vectorStore: {
+                              ...config.vectorStore,
+                              pineconeIndexName: selected.name,
+                              pineconeHost: selected.host,
+                            },
+                            ...(selected.dimension
+                              ? {
+                                  embedding: {
+                                    ...config.embedding,
+                                    dimensions: selected.dimension,
+                                  },
+                                }
+                              : {}),
+                          });
+                          setStoreStatusMsg(
+                            `Selected "${selected.name}" (${selected.dimension ?? '?'}d) and synced embedding Dims.`
+                          );
+                        }}
+                        className={inputCls}
+                      >
+                        <option value="" disabled>
+                          Select a Pinecone index...
+                        </option>
+                        {pineconeIndexes.map((idx) => (
+                          <option key={idx.name} value={idx.name}>
+                            {idx.name} ({idx.dimension ?? '?'}d · {idx.metric ?? 'cosine'})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
                     <input
                       type="text"
                       value={config.vectorStore.pineconeIndexName ?? ''}
@@ -608,6 +770,7 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                           vectorStore: {
                             ...config.vectorStore,
                             pineconeIndexName: e.target.value || undefined,
+                            pineconeHost: undefined,
                           },
                         })
                       }

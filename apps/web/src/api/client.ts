@@ -46,12 +46,20 @@ export interface ProviderProbeResult {
   };
 }
 
+export interface PineconeIndexSummary {
+  name: string;
+  host: string;
+  dimension?: number;
+  metric?: string;
+}
+
 export interface CatalogResponse {
   llmProviders: ProviderPreset<LLMProviderId>[];
   embeddingProviders: ProviderPreset<EmbeddingProviderId>[];
   vectorStores: Array<{ id: VectorStoreId; label: string; description: string }>;
   chunkingStrategies: Array<{ id: ChunkingStrategyId; label: string; description: string }>;
   retrievalModes: Array<{ id: RetrievalMode; label: string; description: string }>;
+  pineconeIndexes?: PineconeIndexSummary[];
   defaultConfig: RuntimePipelineConfig;
   serverKeyAvailability: {
     groq: boolean;
@@ -189,6 +197,16 @@ export const apiClient = {
         body: JSON.stringify({ kind, provider, apiKey, baseUrl }),
       }
     ),
+  listPineconeIndexes: (pineconeApiKey?: string) =>
+    requestJson<{ indexes: PineconeIndexSummary[] }>('/api/providers/pinecone/indexes', {
+      method: 'POST',
+      body: JSON.stringify({ pineconeApiKey }),
+    }),
+  createPineconeIndex: (name: string, dimension: number, pineconeApiKey?: string) =>
+    requestJson<{ index: PineconeIndexSummary }>('/api/providers/pinecone/create-index', {
+      method: 'POST',
+      body: JSON.stringify({ name, dimension, pineconeApiKey }),
+    }),
 
   async streamQuery(
     params: {
