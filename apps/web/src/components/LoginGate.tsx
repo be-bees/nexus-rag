@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Layers, Lock, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Layers, Lock } from 'lucide-react';
 
 interface LoginGateProps {
   onSubmitPasscode: (passcode: string) => Promise<void>;
@@ -37,15 +37,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onSubmitPasscode }) => {
               Nexus RAG Workbench
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Protected Demo & Reviewer Access
+              Protected Access
             </p>
-          </div>
-        </div>
-
-        <div className="mt-5 rounded-xl border border-indigo-200/70 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-indigo-900 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
-          <div className="flex items-center gap-2 font-medium">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
-            <span>Enter the reviewer passcode shared in your invitation email.</span>
           </div>
         </div>
 
