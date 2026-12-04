@@ -117,10 +117,14 @@ Instead of building four separate brittle prototypes, **Option 1 ("Chat With You
 - **Cache (`CachePort`):**
   - Implemented **`InMemoryLRUCache`** (bounded entries + TTL) for both **embedding deduplication** (hashed by `provider:model:chunkText`) and **query responses** (invalidated on workspace document changes). This protects Groq/Gemini free-tier rate limits without requiring a separate Redis instance on Day 1, while keeping a clean seam to swap in Redis (`REDIS_URL`).
 
-### Chunking & Retrieval
+### Chunking, Agentic Tool Calling & Retrieval
 - **Pluggable Chunkers:** `RecursiveChunker` (general prose), `MarkdownCodeChunker` (preserves headings and function/class boundaries), and `TranscriptTurnChunker` (preserves speaker/timestamp turns).
 - **Hybrid Retrieval (BM25 + Dense Vector RRF):** Pure vector search often misses exact identifiers (e.g., error codes, filenames, clinical trial IDs like `NCT-048912`), while pure BM25 misses paraphrases. RRF merges both ranked lists cleanly without needing cross-encoder GPU latency.
-- **Multi-Step Query Planning:** Comparative or multi-clause queries (e.g., *"Compare Resume vs Job #2 and list missing skills"*) are decomposed into targeted sub-queries before merging deduplicated hits.
+- **Agentic Tool-Use Loop + Verifier Sub-Agent (`executionMode: 'agentic' | 'fast'`):**
+  - Instead of relying solely on a single static prompt, the **Orchestrator Agent** calls MCP-compatible workspace tools (`list_workspace_documents`, `search_knowledge_base` with optional filename filtering, `read_document_chunks`, and `get_workspace_stats`) across multiple turns using native function-calling across **Groq / OpenAI-compatible**, **Gemini**, and **Anthropic** (degrading gracefully to single-pass RAG if a custom model lacks tool calling).
+  - A second **`GroundingVerifierAgent` Sub-Agent** (`enableVerifierAgent`) independently audits the draft answer against `[S1]..[Sn]` evidence before returning the final response.
+  - External clients can also discover and invoke tools directly via `GET /api/mcp/tools` and `POST /api/mcp/call`.
+- **Multi-Step Query Planning (Fast Mode):** Comparative or multi-clause queries (e.g., *"Compare Resume vs Job #2 and list missing skills"*) are decomposed into targeted sub-queries before merging deduplicated hits.
 
 ### Guardrails, Quality Controls & Observability
 - **Input Guardrail:** Blocks prompt-injection/secret-exfiltration patterns before retrieval or LLM calls (`enableInjectionGuard` toggleable in UI).

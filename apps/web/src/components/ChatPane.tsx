@@ -338,6 +338,17 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                           >
                             <Activity className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
                             <span>{turn.telemetry.totalMs}ms</span>
+                            {turn.telemetry.steps.some((s) => s.kind === 'tool_call') && (
+                              <span className="rounded bg-indigo-100 px-1 text-[10px] font-medium text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                                {turn.telemetry.steps.filter((s) => s.kind === 'tool_call').length}{' '}
+                                TOOL(S)
+                              </span>
+                            )}
+                            {turn.telemetry.steps.some((s) => s.step === 'verifier_subagent') && (
+                              <span className="rounded bg-emerald-100 px-1 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                VERIFIED
+                              </span>
+                            )}
                             {turn.telemetry.cacheHit && (
                               <span className="rounded bg-emerald-100 px-1 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
                                 CACHE HIT

@@ -850,6 +850,52 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block space-y-1">
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Execution Mode
+                    </span>
+                    <select
+                      value={config.retrieval.executionMode ?? 'agentic'}
+                      onChange={(e) =>
+                        onChangeConfig({
+                          ...config,
+                          retrieval: {
+                            ...config.retrieval,
+                            executionMode: e.target
+                              .value as RuntimePipelineConfig['retrieval']['executionMode'],
+                          },
+                        })
+                      }
+                      className={inputCls}
+                    >
+                      <option value="agentic">Agentic Tool-Use Loop</option>
+                      <option value="fast">Fast Single-Pass RAG</option>
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Max Agent Steps
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={8}
+                      value={config.retrieval.maxAgentSteps ?? 4}
+                      onChange={(e) =>
+                        onChangeConfig({
+                          ...config,
+                          retrieval: {
+                            ...config.retrieval,
+                            maxAgentSteps: Math.max(1, Math.min(8, Number(e.target.value) || 4)),
+                          },
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
                       Chunk Strategy
                     </span>
                     <select
@@ -961,6 +1007,23 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
 
                 <div className="space-y-1.5 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
                   <label className="flex items-center justify-between">
+                    <span>Verifier Sub-Agent (grounding audit)</span>
+                    <input
+                      type="checkbox"
+                      checked={config.retrieval.enableVerifierAgent ?? true}
+                      onChange={(e) =>
+                        onChangeConfig({
+                          ...config,
+                          retrieval: {
+                            ...config.retrieval,
+                            enableVerifierAgent: e.target.checked,
+                          },
+                        })
+                      }
+                      className="accent-indigo-600"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between">
                     <span>Multi-step query decomposition</span>
                     <input
                       type="checkbox"
@@ -1049,6 +1112,52 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
               ) : (
                 <>
                   <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Execution Mode
+                    </span>
+                    <select
+                      value={config.retrieval.executionMode ?? 'agentic'}
+                      onChange={(e) =>
+                        onChangeConfig({
+                          ...config,
+                          retrieval: {
+                            ...config.retrieval,
+                            executionMode: e.target
+                              .value as RuntimePipelineConfig['retrieval']['executionMode'],
+                          },
+                        })
+                      }
+                      className={inputCls}
+                    >
+                      <option value="agentic">Agentic Tool-Use Loop</option>
+                      <option value="fast">Fast Single-Pass RAG</option>
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Max Agent Steps
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={8}
+                      value={config.retrieval.maxAgentSteps ?? 4}
+                      onChange={(e) =>
+                        onChangeConfig({
+                          ...config,
+                          retrieval: {
+                            ...config.retrieval,
+                            maxAgentSteps: Math.max(1, Math.min(8, Number(e.target.value) || 4)),
+                          },
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-950/70">
                       <span className="text-[10px] text-slate-500 dark:text-slate-400">
                         Total Latency
@@ -1129,14 +1238,34 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
                         key={`${s.step}-${idx}`}
                         className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-950/70"
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">
-                            {s.step}
-                          </span>
-                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {s.kind && (
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
+                                  s.kind === 'tool_call'
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                    : s.kind === 'agent'
+                                      ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300'
+                                      : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                {s.kind.replace('_', ' ')}
+                              </span>
+                            )}
+                            <span className="truncate font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">
+                              {s.step}
+                            </span>
+                          </div>
+                          <span className="shrink-0 text-[10px] text-slate-500 dark:text-slate-400">
                             {s.durationMs} ms
                           </span>
                         </div>
+                        {s.toolArgs && Object.keys(s.toolArgs).length > 0 && (
+                          <pre className="mt-1 overflow-x-auto rounded bg-slate-100 px-2 py-1 font-mono text-[10px] text-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                            {JSON.stringify(s.toolArgs)}
+                          </pre>
+                        )}
                         <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
                           {s.detail}
                         </p>
@@ -1212,6 +1341,52 @@ export const EngineDrawer: React.FC<EngineDrawerProps> = ({
               {evalSummary && (
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Execution Mode
+                    </span>
+                    <select
+                      value={config.retrieval.executionMode ?? 'agentic'}
+                      onChange={(e) =>
+                        onChangeConfig({
+                          ...config,
+                          retrieval: {
+                            ...config.retrieval,
+                            executionMode: e.target
+                              .value as RuntimePipelineConfig['retrieval']['executionMode'],
+                          },
+                        })
+                      }
+                      className={inputCls}
+                    >
+                      <option value="agentic">Agentic Tool-Use Loop</option>
+                      <option value="fast">Fast Single-Pass RAG</option>
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Max Agent Steps
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={8}
+                      value={config.retrieval.maxAgentSteps ?? 4}
+                      onChange={(e) =>
+                        onChangeConfig({
+                          ...config,
+                          retrieval: {
+                            ...config.retrieval,
+                            maxAgentSteps: Math.max(1, Math.min(8, Number(e.target.value) || 4)),
+                          },
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-950/70">
                       <span className="text-[10px] text-slate-500 dark:text-slate-400">
                         Pass Rate
