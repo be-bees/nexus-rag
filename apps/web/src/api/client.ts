@@ -76,6 +76,7 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
+    credentials: 'include',
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...init?.headers,
@@ -89,6 +90,17 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
+  getAuthStatus: () => requestJson<{ enabled: boolean; authenticated: boolean }>('/api/auth/status'),
+  loginWithPasscode: (passcode: string) =>
+    requestJson<{ authenticated: boolean }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ passcode }),
+    }),
+  logout: () =>
+    requestJson<{ authenticated: boolean }>('/api/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
   getCatalog: () => requestJson<CatalogResponse>('/api/catalog'),
   listProfiles: () => requestJson<{ profiles: DomainProfile[] }>('/api/profiles'),
   createProfile: (profile: DomainProfile) =>
@@ -238,6 +250,7 @@ export const apiClient = {
   ): Promise<QueryResponse> {
     const res = await fetch(`${API_BASE}/api/query/stream`, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });

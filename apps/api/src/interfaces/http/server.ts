@@ -48,6 +48,16 @@ import {
   type PineconeIndexSummary,
 } from '../../infrastructure/vectorstores/pinecone-store.js';
 import { VectorStoreRegistry } from '../../infrastructure/vectorstores/vector-store-registry.js';
+import {
+  createSessionToken,
+  isPasscodeAuthEnabled,
+  LoginAttemptLimiter,
+  parseCookie,
+  serializeSessionCookie,
+  SESSION_COOKIE_NAME,
+  verifyPasscodeMatch,
+  verifySessionToken,
+} from './passcode-auth.js';
 
 export interface AppServices {
   env: AppEnv;
@@ -109,6 +119,8 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
             level: env.LOG_LEVEL,
             redact: [
               'req.headers.authorization',
+              'req.headers.cookie',
+              'req.body.passcode',
               'req.body.apiKey',
               'req.body.pineconeApiKey',
               'req.body.config.llm.apiKey',
@@ -125,6 +137,7 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
   await app.register(cors, {
     origin: allowedOrigins.includes('*') ? true : allowedOrigins,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    credentials: true,
   });
 
   await app.register(multipart, {
@@ -200,6 +213,82 @@ export async function buildApp(services: AppServices): Promise<FastifyInstance> 
     cache: services.cache.stats(),
     timestamp: new Date().toISOString(),
   }));
+
+  // --- Optional Passcode Access Gate ---
+  const loginLimiter = new LoginAttemptLimiter();
+
+  app.addHook('onRequest', async (req, reply) => {
+    if (!isPasscodeAuthEnabled(env) || req.method === 'OPTIONS') return;
+    const pathname = req.url.split('?')[0] ?? '/';
+    const isProtected = pathname.startsWith('/api') || pathname.startsWith('/docs');
+    if (!isProtected) return;
+
+    if (
+      pathname === '/api/health' ||
+      pathname === '/api/auth/status' ||
+      pathname === '/api/auth/login' ||
+      pathname === '/api/auth/logout'
+    ) {
+      return;
+    }
+
+    const token = parseCookie(req.headers.cookie, SESSION_COOKIE_NAME);
+    if (!verifySessionToken(token, env)) {
+      return reply.code(401).send({
+        error: 'Authentication required. Enter the access passcode.',
+      });
+    }
+  });
+
+  app.get('/api/auth/status', async (req) => {
+    const enabled = isPasscodeAuthEnabled(env);
+    if (!enabled) {
+      return { enabled: false, authenticated: true };
+    }
+    const token = parseCookie(req.headers.cookie, SESSION_COOKIE_NAME);
+    return {
+      enabled: true,
+      authenticated: verifySessionToken(token, env),
+    };
+  });
+
+  app.post('/api/auth/login', async (req, reply) => {
+    if (!isPasscodeAuthEnabled(env)) {
+      return { authenticated: true };
+    }
+    const clientIp = req.ip || 'unknown';
+    if (loginLimiter.isBlocked(clientIp)) {
+      return reply.code(429).send({
+        error: 'Too many failed passcode attempts. Please wait 15 minutes and try again.',
+      });
+    }
+    const parsed = z.object({ passcode: z.string().min(1).max(200) }).safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Access passcode is required.' });
+    }
+    if (!verifyPasscodeMatch(parsed.data.passcode.trim(), env.ACCESS_PASSCODE!.trim())) {
+      loginLimiter.recordFailure(clientIp);
+      return reply.code(401).send({ error: 'Invalid access passcode.' });
+    }
+
+    loginLimiter.clear(clientIp);
+    const token = createSessionToken(env);
+    const forwardedProto = req.headers['x-forwarded-proto'];
+    const isHttps =
+      req.protocol === 'https' ||
+      (typeof forwardedProto === 'string' && forwardedProto.split(',')[0]?.trim() === 'https');
+    reply.header('Set-Cookie', serializeSessionCookie(token, 7 * 24 * 60 * 60, isHttps));
+    return { authenticated: true };
+  });
+
+  app.post('/api/auth/logout', async (req, reply) => {
+    const forwardedProto = req.headers['x-forwarded-proto'];
+    const isHttps =
+      req.protocol === 'https' ||
+      (typeof forwardedProto === 'string' && forwardedProto.split(',')[0]?.trim() === 'https');
+    reply.header('Set-Cookie', serializeSessionCookie('', 0, isHttps));
+    return { authenticated: false };
+  });
 
   app.get('/api/catalog', async () => {
     const defaultConfig = buildDefaultPipelineConfig(env);

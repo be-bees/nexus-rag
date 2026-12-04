@@ -15,6 +15,7 @@ import {
 } from './api/client';
 import { ChatPane, type UiChatTurn } from './components/ChatPane';
 import { EngineDrawer } from './components/EngineDrawer';
+import { LoginGate } from './components/LoginGate';
 import { Sidebar } from './components/Sidebar';
 
 const CONFIG_STORAGE_KEY = 'nexus-rag:runtime-config:v2';
@@ -59,6 +60,11 @@ export const App: React.FC = () => {
   const [probeResult, setProbeResult] = useState<ProviderProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
   const probeSeqRef = useRef(0);
+  const [authState, setAuthState] = useState<{
+    checked: boolean;
+    enabled: boolean;
+    authenticated: boolean;
+  }>({ checked: false, enabled: false, authenticated: false });
 
   const runProbe = useCallback(async (wsId: string, cfg: RuntimePipelineConfig) => {
     const seq = ++probeSeqRef.current;
@@ -108,10 +114,14 @@ export const App: React.FC = () => {
     setWorkspaces(res.workspaces);
   }, []);
 
-  useEffect(() => {
-    async function bootstrap() {
-      try {
-        const [cat, profRes, wsRes, sampleRes] = await Promise.all([
+  const bootstrap = useCallback(async () => {
+    try {
+      const auth = await apiClient.getAuthStatus();
+      setAuthState({ checked: true, enabled: auth.enabled, authenticated: auth.authenticated });
+      if (auth.enabled && !auth.authenticated) {
+        return;
+      }
+      const [cat, profRes, wsRes, sampleRes] = await Promise.all([
           apiClient.getCatalog(),
           apiClient.listProfiles(),
           apiClient.listWorkspaces(),
@@ -227,12 +237,26 @@ export const App: React.FC = () => {
           'default';
         setActiveWorkspaceId(firstWs);
         await loadWorkspaceDocs(firstWs);
-      } catch (err) {
-        setBannerError(err instanceof Error ? err.message : 'Failed to load workbench');
-      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Failed to load workbench');
     }
-    void bootstrap();
   }, [loadWorkspaceDocs]);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  const handlePasscodeLogin = async (passcode: string) => {
+    await apiClient.loginWithPasscode(passcode);
+    await bootstrap();
+  };
+
+  const handleLogout = async () => {
+    await apiClient.logout().catch(() => undefined);
+    setCatalog(null);
+    setConfig(null);
+    setAuthState({ checked: true, enabled: true, authenticated: false });
+  };
 
   const handleUpdateConfig = (next: RuntimePipelineConfig) => {
     setConfig(next);
@@ -507,6 +531,18 @@ export const App: React.FC = () => {
     }
   };
 
+  if (!authState.checked) {
+    return (
+      <div className="flex h-[100dvh] items-center justify-center bg-slate-50 text-sm text-slate-600 dark:bg-slate-950 dark:text-slate-400">
+        Checking session...
+      </div>
+    );
+  }
+
+  if (authState.enabled && !authState.authenticated) {
+    return <LoginGate onSubmitPasscode={handlePasscodeLogin} />;
+  }
+
   if (!catalog || !config) {
     return (
       <div className="flex h-[100dvh] items-center justify-center bg-slate-50 text-sm text-slate-600 dark:bg-slate-950 dark:text-slate-400">
@@ -576,6 +612,8 @@ export const App: React.FC = () => {
           theme={theme}
           probeResult={probeResult}
           probing={probing}
+          authEnabled={authState.enabled}
+          onLogout={handleLogout}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           onOpenSidebarMobile={() => setSidebarMobileOpen(true)}
           onToggleDrawer={() => setDrawerOpen((v) => !v)}

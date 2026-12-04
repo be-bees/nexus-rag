@@ -62,6 +62,11 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v === undefined ? true : v !== 'false' && v !== '0')),
+
+  /** Optional access passcode; when set, users must unlock the UI/API via /api/auth/login. */
+  ACCESS_PASSCODE: z.string().optional(),
+  /** Optional HMAC signing key for session cookies (derived deterministically if omitted). */
+  SESSION_SECRET: z.string().optional(),
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;

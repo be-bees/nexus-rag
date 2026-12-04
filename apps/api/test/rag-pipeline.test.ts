@@ -683,4 +683,58 @@ describe('Nexus RAG end-to-end API pipeline', () => {
       await app.close();
     }
   });
+
+  it('enforces ACCESS_PASSCODE with HttpOnly session cookie when configured while keeping /api/health open', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexus-rag-auth-'));
+    const env = loadAppEnv({
+      NODE_ENV: 'test',
+      DATA_DIR: tmpDir,
+      ACCESS_PASSCODE: 'nexus-review-2026',
+    });
+    const app = await buildApp(createDefaultServices(env));
+
+    const health = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(health.statusCode).toBe(200);
+
+    const statusBefore = await app.inject({ method: 'GET', url: '/api/auth/status' });
+    expect(statusBefore.statusCode).toBe(200);
+    expect(statusBefore.json()).toEqual({ enabled: true, authenticated: false });
+
+    const blocked = await app.inject({ method: 'GET', url: '/api/catalog' });
+    expect(blocked.statusCode).toBe(401);
+
+    const badLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { passcode: 'wrong-passcode' },
+    });
+    expect(badLogin.statusCode).toBe(401);
+
+    const goodLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { passcode: 'nexus-review-2026' },
+    });
+    expect(goodLogin.statusCode).toBe(200);
+    const setCookie = goodLogin.headers['set-cookie'];
+    const rawCookie = Array.isArray(setCookie) ? setCookie[0] : setCookie;
+    expect(rawCookie).toContain('nexus_rag_session=');
+    const cookieHeader = String(rawCookie).split(';')[0]!;
+
+    const allowed = await app.inject({
+      method: 'GET',
+      url: '/api/catalog',
+      headers: { cookie: cookieHeader },
+    });
+    expect(allowed.statusCode).toBe(200);
+
+    const logout = await app.inject({
+      method: 'POST',
+      url: '/api/auth/logout',
+      headers: { cookie: cookieHeader },
+    });
+    expect(logout.statusCode).toBe(200);
+
+    await app.close();
+  });
 });

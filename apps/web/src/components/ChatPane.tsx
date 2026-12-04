@@ -15,6 +15,7 @@ import {
   Download,
   FilePlus2,
   Loader2,
+  Lock,
   Menu,
   Moon,
   Send,
@@ -52,6 +53,8 @@ interface ChatPaneProps {
   theme: 'dark' | 'light';
   probeResult: ProviderProbeResult | null;
   probing: boolean;
+  authEnabled?: boolean;
+  onLogout?: () => void;
   onToggleTheme: () => void;
   onOpenSidebarMobile: () => void;
   onToggleDrawer: () => void;
@@ -76,6 +79,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   theme,
   probeResult,
   probing,
+  authEnabled,
+  onLogout,
   onToggleTheme,
   onOpenSidebarMobile,
   onToggleDrawer,
@@ -232,6 +237,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             </span>
             <span className="md:hidden">Engine</span>
           </button>
+
+          {authEnabled && onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Lock workbench & sign out"
+              aria-label="Lock workbench"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Lock className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+              <span className="hidden sm:inline">Lock</span>
+            </button>
+          )}
         </div>
       </header>
 
