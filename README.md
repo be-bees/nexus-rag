@@ -1,10 +1,5 @@
 # Nexus RAG — Plug-and-Play Document Intelligence Workbench
 
-> **Assignment Submission — AI Forward Deployed Engineer (Option 1: Chat With Your Docs)**  
-> **Live Demo:** `https://nexus-rag-5njg.onrender.com` · **OpenAPI Docs:** `https://nexus-rag-5njg.onrender.com/docs`  
-> A modular, provider-agnostic conversational RAG system built in TypeScript (`Node.js + Fastify + React`) where LLMs, embedding models, vector stores, chunking strategies, retrieval modes, and domain profiles are dynamically swappable at runtime with zero hardcoded vendor lock-in.
-
----
 
 ## 1. Quick Setup Instructions
 
@@ -191,8 +186,3 @@ To take Nexus RAG from a single-container FDE prototype to multi-tenant enterpri
 3. **PDF Page/Coordinate Citations & Audio Whisper Transcription** (Groq Whisper API fits naturally into `ParserRegistry` for `.mp3`/`.wav`/`.m4a` meeting recordings).
 4. **MCP Server Exposure:** Expose `nexus_ingest` and `nexus_query` as Model Context Protocol tools so external coding/IDE agents can query workspaces directly.
 
----
-
-## 8. Screenshots & Demo
-
-_Add screenshots of the Workbench UI, Engine Config drawer, Telemetry trace, and Eval scorecard here after running live with your Groq / Gemini / Pinecone keys, along with your Loom walkthrough link._
