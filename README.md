@@ -151,7 +151,7 @@ To take Nexus RAG from a single-container FDE prototype to multi-tenant enterpri
 
 ---
 
-## 5. Engineering Standards Followed (and Consciously Skipped)
+## 5. Engineering Standards Followed
 
 ### Followed
 - **Clean / Hexagonal Architecture & SOLID:** Strict separation between domain ports, application orchestrators, infrastructure adapters, and HTTP transport.
@@ -159,30 +159,16 @@ To take Nexus RAG from a single-container FDE prototype to multi-tenant enterpri
 - **Automated Testing & CI:** Vitest unit & integration tests covering chunkers, BM25/RRF math, LRU cache eviction, guardrails, and full Fastify API ingest -> query -> cache -> eval flows, automated via GitHub Actions (`.github/workflows/ci.yml`).
 - **Secret Hygiene:** Pino log redaction for API keys and strict `.gitignore` exclusion of `.env` and runtime `data/`.
 
-### Consciously Skipped Due to 1-Day Scope
-- **User Authentication / Multi-Tenant DB:** Workspaces isolate knowledge logically, without OAuth/JWT login walls so evaluators can test immediately.
-- **Async Background Queue for Huge Files:** Ingestion runs synchronously in-request (capped at 15 MB); production scale would offload large PDFs to a worker queue.
-- **LLM-as-a-Judge in Evals:** The built-in eval harness uses deterministic keyword recall, file-citation matching, and abstention checks to stay fast and free-tier friendly; adding an optional LLM faithfulness grader is straightforward via `LLMProviderPort`.
-
 ---
 
-## 6. How I Used AI Coding Tools
-
-- **Workflow & Discipline:** Used AI assistance iteratively per architectural phase (monorepo & schemas -> ports -> adapters -> RAG orchestrator & tests -> React UI -> Docker/CI), verifying `npm run typecheck`, `npm test`, and `npm run build` after each milestone rather than generating an unverified codebase in one shot.
-- **Do's:**
-  - Define domain ports, Zod schemas, and invariants **first** so generated adapters conform to strict contracts.
-  - Inspect generated integration code for subtle edge cases (e.g., `pdf-parse` ESM import quirk, Pinecone vector dimension mismatches, SSE stream framing, and log redaction).
-  - Write deterministic Vitest suites using port-injected mocks before trusting end-to-end behavior.
-- **Don'ts:**
-  - Never let an AI tool hardcode a single provider, model string, or secret into business logic.
-  - Never copy raw LLM-generated README prose without grounding every architectural claim, trade-off, and command in what was actually built and verified.
-
----
-
-## 7. What I Would Improve Next With More Time
+## 6. Improvement points for next steps
 
 1. **PostgreSQL (`MetadataStore`) + `pgvector` Adapter + Redis (`CachePort`)** inside `docker-compose.yml` for full horizontal scalability.
 2. **True LLM-as-a-Judge & Ragas-style Faithfulness Metrics** alongside deterministic eval assertions.
 3. **PDF Page/Coordinate Citations & Audio Whisper Transcription** (Groq Whisper API fits naturally into `ParserRegistry` for `.mp3`/`.wav`/`.m4a` meeting recordings).
 4. **MCP Server Exposure:** Expose `nexus_ingest` and `nexus_query` as Model Context Protocol tools so external coding/IDE agents can query workspaces directly.
+5. **User Authentication / Multi-Tenant DB:** Workspaces isolate knowledge logically, without OAuth/JWT login walls so evaluators can test immediately.
+6. **Async Background Queue for Huge Files:** Ingestion runs synchronously in-request (capped at 15 MB); production scale would offload large PDFs to a worker queue.
+7. **LLM-as-a-Judge in Evals:** The built-in eval harness uses deterministic keyword recall, file-citation matching, and abstention checks to stay fast and free-tier friendly; adding an optional LLM faithfulness grader is straightforward via `LLMProviderPort`.
+
 
